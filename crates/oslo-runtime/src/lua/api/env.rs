@@ -57,7 +57,7 @@ pub fn install(oslo: &mut Table, env: &Arc<Mutex<Environment>>) {
                 };
                 (export, secret)
             }
-            // Absent means the old spelling, `oslo.env.set(n, v)`, which exported.
+            // No options: exported.
             _ => (true, None),
         };
         let mut guard = borrow_env(&env_set)?;

@@ -2,10 +2,7 @@
 //!
 //! # One event, several spellings
 //!
-//! A hook has a **canonical** name in the `pre-`/`post-`/`on-` scheme, and may answer to older
-//! ones. `oslo.on.preexec(f)` and `oslo.on["pre-cmd"](f)` attach to the same list and fire
-//! together, because they are the same moment — the older spellings shipped first and configs were
-//! written against them.
+//! A hook has a **canonical** name in the `pre-`/`post-`/`on-` scheme.
 //!
 //! Kebab-case cannot be written as a Lua field (`oslo.on.pre-cmd` is a subtraction), so every
 //! canonical name is also installed with underscores: `oslo.on.pre_cmd` is `oslo.on["pre-cmd"]`.
@@ -29,12 +26,10 @@
 //! Everything else observes. That is not timidity: there is nothing coherent for `post-prompt` to
 //! veto, and a `pre-mode-change` that could refuse would let a config make vi mode inescapable.
 
-/// One moment, and the spellings that reach it.
+/// One moment.
 pub struct Hook {
     /// The `pre-`/`post-`/`on-` name. The one the registry keys on.
     pub name: &'static str,
-    /// Names that mean the same moment. Older spellings, kept so no config breaks.
-    pub aliases: &'static [&'static str],
     /// Whether a handler's return value is read. See the module docs.
     pub answers: bool,
 }
@@ -46,134 +41,106 @@ pub struct Hook {
 pub const HOOKS: &[Hook] = &[
     Hook {
         name: "pre-cmd",
-        aliases: &["preexec", "precmd"],
         answers: true,
     },
     Hook {
         name: "post-cmd",
-        aliases: &["postexec", "postcmd"],
         answers: false,
     },
     Hook {
         name: "pre-change-dir",
-        aliases: &[],
         answers: true,
     },
-    // `cd` was the only directory hook, and it fired *after* the move — so it is this one, not
-    // `pre-change-dir`, that inherits the name.
     Hook {
         name: "post-change-dir",
-        aliases: &["cd"],
         answers: false,
     },
     Hook {
         name: "pre-prompt",
-        aliases: &["prompt"],
         answers: false,
     },
     Hook {
         name: "post-prompt",
-        aliases: &[],
         answers: false,
     },
     Hook {
         name: "pre-mode-change",
-        aliases: &[],
         answers: false,
     },
     Hook {
         name: "post-mode-change",
-        aliases: &[],
         answers: false,
     },
     Hook {
         name: "on-history-open",
-        aliases: &[],
         answers: false,
     },
     Hook {
         name: "on-history-close",
-        aliases: &[],
         answers: false,
     },
     Hook {
         name: "on-history-select",
-        aliases: &[],
         answers: false,
     },
     Hook {
         name: "on-completion-start",
-        aliases: &[],
         answers: false,
     },
     Hook {
         name: "on-completion-cancel",
-        aliases: &[],
         answers: false,
     },
     Hook {
         name: "on-completion-select",
-        aliases: &[],
         answers: false,
     },
     Hook {
         name: "on-job-finish",
-        aliases: &[],
         answers: false,
     },
     Hook {
         name: "on-time-report",
-        aliases: &[],
         answers: false,
     },
     Hook {
         name: "on-command-not-found",
-        aliases: &["command-not-found"],
         answers: true,
     },
     Hook {
         name: "on-idle-timeout",
-        aliases: &[],
         answers: false,
     },
     Hook {
         name: "on-report",
-        aliases: &[],
         answers: true,
     },
     Hook {
         name: "pre-record",
-        aliases: &[],
         answers: true,
     },
     Hook {
         name: "on-exit",
-        aliases: &[],
         answers: false,
     },
     Hook {
         name: "on-key",
-        aliases: &["key"],
         answers: true,
     },
     Hook {
         name: "on-secret-encrypt",
-        aliases: &[],
         answers: true,
     },
     Hook {
         name: "on-secret-decrypt",
-        aliases: &[],
         answers: true,
     },
     Hook {
         name: "pre-secret-access",
-        aliases: &[],
         answers: false,
     },
     Hook {
         name: "post-secret-access",
-        aliases: &[],
         answers: false,
     },
     // The two OS-lifecycle observers. Notification only: a handler watching a child end has
@@ -181,17 +148,14 @@ pub const HOOKS: &[Hook] = &[
     // promise the kernel does not keep.
     Hook {
         name: "on-process-exit",
-        aliases: &[],
         answers: false,
     },
     Hook {
         name: "on-job-state",
-        aliases: &[],
         answers: false,
     },
     Hook {
         name: "on-focus-change",
-        aliases: &[],
         answers: false,
     },
     // Observation only, and for a reason worth stating: a handler that could refuse an assignment
@@ -199,7 +163,6 @@ pub const HOOKS: &[Hook] = &[
     // written on the understanding that it cannot.
     Hook {
         name: "on-variable-change",
-        aliases: &[],
         answers: false,
     },
     // Fired when repeated Ctrl-C took the terminal back from a job. Observation only: the action
@@ -211,12 +174,10 @@ pub const HOOKS: &[Hook] = &[
     // first draft of this entry sat before `on-variable-change` and quietly broke it.
     Hook {
         name: "on-job-escalated",
-        aliases: &[],
         answers: false,
     },
     Hook {
         name: "pre-exit",
-        aliases: &[],
         answers: true,
     },
 ];
@@ -260,13 +221,12 @@ pub fn resolve(spelling: &str) -> Option<(usize, &'static str)> {
     // `oslo.on.report` and `oslo.on["report"]` would disagree about whether that hook exists.
     let stuttered = format!("on-{wanted}");
     HOOKS.iter().enumerate().find_map(|(index, hook)| {
-        let matched =
-            hook.name == wanted || hook.name == stuttered || hook.aliases.contains(&spelling);
+        let matched = hook.name == wanted || hook.name == stuttered;
         matched.then_some((index, hook.name))
     })
 }
 
-/// Every spelling `oslo.on` answers to: canonical, underscored, un-stuttered, and every alias.
+/// Every spelling `oslo.on` answers to: canonical, underscored, and un-stuttered.
 ///
 /// # The namespace already says `on`
 ///
@@ -276,9 +236,7 @@ pub fn resolve(spelling: &str) -> Option<(usize, &'static str)> {
 /// that matters.
 ///
 /// So a hook whose canonical name begins with `on-` also answers to the name without it —
-/// `oslo.on.key`, `oslo.on.report`, `oslo.on.variable_change`. One rule over the whole table
-/// rather than the single hand-written `key` alias that used to be the only one, which is why
-/// `oslo.on.key` worked and `oslo.on.report` did not.
+/// `oslo.on.key`, `oslo.on.report`, `oslo.on.variable_change`.
 ///
 /// The canonical name is untouched: `on-key` is what `oslo hook list` prints, what a plugin
 /// declares, and what `oslo.on["on-key"]` still reaches. This is about the field spelling.
@@ -297,16 +255,7 @@ pub fn spellings() -> &'static [(&'static str, usize)] {
                 names.push((&*String::leak(underscored), index));
             }
             if let Some(bare) = hook.name.strip_prefix("on-") {
-                let bare = bare.replace('-', "_");
-                // `on-key` already carried `key` by hand, from before this was a rule. Pushing it
-                // again would make one hook answer to the same spelling twice, which
-                // `every_spelling_resolves_to_one_hook` is there to catch.
-                if !hook.aliases.contains(&&*bare) {
-                    names.push((&*String::leak(bare), index));
-                }
-            }
-            for alias in hook.aliases {
-                names.push((*alias, index));
+                names.push((&*String::leak(bare.replace('-', "_")), index));
             }
         }
         names
@@ -384,23 +333,12 @@ mod tests {
         }
     }
 
-    /// The old names still work, and land on the same list as the new ones. A config written
-    /// against `preexec` must not quietly stop firing because the canonical name changed.
+    /// A hook answers to its own name and nothing else.
     #[test]
-    fn the_older_spellings_reach_the_same_moment() {
-        for (old, new) in [
-            ("preexec", "pre-cmd"),
-            ("precmd", "pre-cmd"),
-            ("postexec", "post-cmd"),
-            ("postcmd", "post-cmd"),
-            ("cd", "post-change-dir"),
-            ("prompt", "pre-prompt"),
-            ("command-not-found", "on-command-not-found"),
-            ("key", "on-key"),
-        ] {
-            assert_eq!(resolve(old).map(|(_, n)| n), Some(new), "{old}");
+    fn only_the_canonical_spellings_resolve() {
+        for other in ["preexec", "precmd", "postexec", "postcmd", "cd", "prompt"] {
+            assert_eq!(resolve(other), None, "{other}");
         }
-        // And the underscore spelling, which is the only one a Lua field access can write.
         assert_eq!(resolve("pre_cmd").map(|(_, n)| n), Some("pre-cmd"));
         assert_eq!(
             resolve("on_history_select").map(|(_, n)| n),

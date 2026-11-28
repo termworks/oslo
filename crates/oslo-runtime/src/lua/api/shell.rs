@@ -2,10 +2,10 @@
 //!
 //! Two groups that belong together because both are about the session rather than about doing
 //! something: introspection (`oslo.sys.interactive`, `oslo.sys.user`, `oslo.proc.status`) and hooks
-//! (`oslo.on.precmd`).
+//! (`oslo.on.pre_cmd`).
 //!
-//! **Hooks are named setters, not an event bus.** `oslo.on.precmd(fn)` returns a handle and
-//! `handle:remove()` takes it off again. A general `on("precmd", fn)` bus reads better right up
+//! **Hooks are named setters, not an event bus.** `oslo.on.pre_cmd(fn)` returns a handle and
+//! `handle:remove()` takes it off again. A general `on("pre-cmd", fn)` bus reads better right up
 //! to the point where you want to remove a handler: Hilbish's `bait` needs the *identical*
 //! function reference back, so any handler written inline — which is nearly all of them — can
 //! never be removed at all.
@@ -161,7 +161,7 @@ fn option_var(name: &str) -> String {
 /// `oslo.on` — one setter per spelling, each returning a handle that can remove itself.
 ///
 /// Every spelling of a moment is installed, and all of them key on the *canonical* name — so
-/// `oslo.on.preexec(f)` and `oslo.on["pre-cmd"](g)` build one list and fire together.
+/// `oslo.on.pre_cmd(f)` and `oslo.on["pre-cmd"](g)` build one list and fire together.
 fn hooks(registry: &Registry) -> Value {
     let mut on = Table::new();
     for &(spelling, index) in hooks::spellings() {

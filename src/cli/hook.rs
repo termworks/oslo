@@ -20,7 +20,7 @@
 
 use crate::cli::help::Paint;
 use crate::cli::help::menu::{CALL, Menu, SUBCOMMANDS as HEADING, Sub, describe_extra};
-use oslo_runtime::lua::api::hooks::{HOOKS, resolve, watched};
+use oslo_runtime::lua::api::hooks::{HOOKS, resolve, spellings, watched};
 
 pub(crate) const MENU: Menu = Menu {
     path: &["hook"],
@@ -49,7 +49,7 @@ const SUBCOMMANDS: &[Sub] = &[
         args: "NAME",
         about: "one hook: its other spellings, and whether it answers",
         flags: &[],
-        note: "Any spelling reaches it — `preexec`, `pre_cmd` and `pre-cmd` are one moment.",
+        note: "Any spelling reaches it — `pre_cmd` and `pre-cmd` are one moment.",
     },
     Sub {
         name: "test",
@@ -154,13 +154,7 @@ fn show(name: &str) -> i32 {
     println!("  {}", paint.key(canonical));
     println!();
     println!("{}", paint.head("SPELLINGS"));
-    let underscored = canonical.replace('-', "_");
-    let mut spellings: Vec<String> = vec![canonical.to_string()];
-    if underscored != canonical {
-        spellings.push(underscored);
-    }
-    spellings.extend(hook.aliases.iter().map(|a| a.to_string()));
-    for spelling in &spellings {
+    for (spelling, _) in spellings().iter().filter(|(_, at)| *at == index) {
         println!("  oslo.on[\"{spelling}\"](f)");
     }
     println!();

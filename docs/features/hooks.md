@@ -54,10 +54,8 @@ inversion when the crate was split up.
 Before `install` runs — a script, `sh -c`, a test that never starts an interpreter — `watched`
 answers `false` and every fire is one relaxed load and a return.
 
-**Moments are named by index, not by name, and that too was forced by a bug.** The one fire site
-that asked for its hook by string asked for `"command-not-found"`, which is an *alias*; handlers are
-stored under the canonical name, so the lookup found an empty list and `on-command-not-found` never
-fired under either spelling.
+**Moments are named by index, not by name.** Handlers are stored under the canonical name, and an
+index is that name with no spelling to get wrong.
 
 ### Fire, ask, or defer
 
@@ -253,15 +251,10 @@ h:remove()
 oslo.misc.idle_timeout = 300        -- seconds; on-idle-timeout does nothing without it
 ```
 
-Every canonical name is installed three ways where it can be: kebab-case (`oslo.on["pre-cmd"]`),
-underscored (`oslo.on.pre_cmd`), and once per alias. The aliases are the spellings oslo shipped
-first — `preexec`, `precmd`, `postexec`, `postcmd`, `prompt`, `cd`, `command-not-found`, `key` — and
-each fires on the same list as its canonical name, so no config breaks. `cd` is an alias of
-**`post-change-dir`**, since it always fired after the move.
-
-Aliases are installed exactly as written, so an alias containing a dash needs bracket syntax:
-`oslo.on["command-not-found"]` works and `oslo.on.command_not_found` is nil. The underscored field
-spelling of that hook is `oslo.on.command_not_found`.
+Every canonical name is installed as kebab-case (`oslo.on["pre-cmd"]`) and underscored
+(`oslo.on.pre_cmd`). A hook named `on-…` is also installed without the prefix, since the namespace
+already says it: `oslo.on.key` is `oslo.on["on-key"]`, and `oslo.on.command_not_found` is
+`oslo.on["on-command-not-found"]`.
 
 ## What it cannot do
 
@@ -293,7 +286,7 @@ spelling of that hook is `oslo.on.command_not_found`.
 | path | what |
 |---|---|
 | `crates/oslo-base/src/hooks.rs` | `at::*`, `Dispatch`, `install`, `watched`, `fire_at_here`, `answer_hook_with`, `ask_hook_here`, `fields` |
-| `crates/oslo-runtime/src/lua/api/hooks.rs` | `HOOKS`, `Hook.answers`, the aliases, `resolve`, `spellings`, the watched bitset |
+| `crates/oslo-runtime/src/lua/api/hooks.rs` | `HOOKS`, `Hook.answers`, `resolve`, `spellings`, the watched bitset |
 | `crates/oslo-runtime/src/lua/api/shell.rs` | `oslo.on` itself: `hooks`, `append`, `handle`, `handlers` |
 | `crates/oslo-runtime/src/lua/engine/hooks.rs` | `fire_or_defer`, `fire_now`, `answer_hook_with`, `ask_hook_on`, `key_hook_here` |
 | `crates/oslo-runtime/src/lua/engine/queue.rs` | `PENDING`, `DRAINING`, `defer`, `drain` |

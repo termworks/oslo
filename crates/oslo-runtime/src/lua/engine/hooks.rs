@@ -26,10 +26,8 @@ use oslo_luavm::Engine;
 /// reach-back. `None` when there is no interpreter (a non-interactive shell, a script) or when no
 /// handler answered, and the caller then does what it did before.
 ///
-/// **By index, not by name, and that is a fix rather than tidying.** The one caller asked for
-/// `"command-not-found"`, which is an *alias*; handlers are stored under the canonical name, so the
-/// lookup found an empty list and the hook never fired under either spelling. Every other fire site
-/// already named the moment by index for this reason.
+/// **By index, not by name**, as every fire site names the moment: handlers are stored under the
+/// canonical name, and the index is that name without a spelling to get wrong.
 pub fn ask_hook_here(index: usize, args: Vec<Value>) -> Option<i32> {
     debug_assert!(
         crate::lua::api::hooks::HOOKS[index].answers,

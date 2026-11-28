@@ -106,11 +106,11 @@ fn hook_list_names_the_hooks() {
 
 /// `show` resolves any spelling to the one moment behind it.
 #[test]
-fn hook_show_resolves_an_older_spelling() {
-    let shown = text(&oslo(&["hook", "show", "preexec"]));
-    assert!(shown.contains("pre-cmd"), "{shown}");
+fn hook_show_resolves_another_spelling() {
+    let shown = text(&oslo(&["hook", "show", "on_key"]));
+    assert!(shown.contains("on-key"), "{shown}");
     assert!(
-        shown.contains("oslo.on[\"precmd\"](f)"),
+        shown.contains("oslo.on[\"key\"](f)"),
         "the other spellings are not listed: {shown}"
     );
 }
