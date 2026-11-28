@@ -13,8 +13,7 @@
 //! ```
 //!
 //! A revision, a tombstone flag and a tie-breaker — [`crate::track::stamp`]'s three fields, and
-//! nothing about what the secret is. A file with no header is one written before there were any,
-//! and is read as revision one.
+//! nothing about what the secret is. A file without it is damaged.
 //!
 //! # What that costs, said plainly
 //!
@@ -95,20 +94,11 @@ pub fn wrap(kept: &Kept) -> Vec<u8> {
     bytes
 }
 
-/// The other way. A file with no header of ours is a body written before there were stamps, and
-/// gets revision one — which is the truth about it: it has never been synced. A header that is
-/// there and malformed is an error, naming what is wrong with it.
+/// The other way. A file with no header, or a malformed one, is an error naming what is wrong.
 pub fn unwrap(bytes: &[u8]) -> Result<Kept, String> {
-    let Some(rest) = bytes.strip_prefix(HEADER.as_bytes()) else {
-        return Ok(Kept {
-            stamp: Stamp::first().unwrap_or(Stamp {
-                revision: 1,
-                deleted: false,
-                tie_breaker: [0; 16],
-            }),
-            sealed: bytes.to_vec(),
-        });
-    };
+    let rest = bytes
+        .strip_prefix(HEADER.as_bytes())
+        .ok_or("no OSLOSEC1 header")?;
     let end = rest
         .iter()
         .position(|byte| *byte == b'\n')

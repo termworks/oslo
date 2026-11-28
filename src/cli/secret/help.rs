@@ -83,8 +83,7 @@ const SUBCOMMANDS: &[Sub] = &[
         note: "The deliberate second step after adding a recipient: adding one gives them what is \
                written from then on, and this gives them the rest. Separate because it rewrites \
                every file, and because \"who could read this before I changed it\" is a question \
-               with a permanent answer. Every file is written as OSLO3; the OSLO2 ones are named, \
-               and OSLO2 is refused in this store from then on.",
+               with a permanent answer.",
     },
     // These three lead to menus of their own: `--help` on one answers with that menu, so the row
     // says what it is and nothing more. Anything written twice is a thing that can disagree with

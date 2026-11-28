@@ -8,19 +8,9 @@
 //!   that is opening the file. A file sealed by anybody else is refused, however well it opens.
 //! * **The context** is the store's name and the secret's, so a file renamed, swapped for another
 //!   or moved to another store does not open. A seal with no name is bound to a fixed label.
-//! * **`OSLO2`** is read with one warning per process until the store has been rotated, and
-//!   refused after: `rotate` writes `refuse OSLO2` into the store's section of `secrets.conf`, and
-//!   names every `OSLO2` file it rewrote, since nothing could check who wrote any of them.
 
 use super::native::{self, Context, Plain, Refused, SecretKey};
-use super::{Crypto, KeySource, Recipient, Store, conf, dumpable, key, sync};
-use std::sync::atomic::{AtomicBool, Ordering};
-
-/// What `rotate` writes into a store's section once nothing in it is `OSLO2`.
-pub(super) const REFUSE_OSLO2: &str = "refuse OSLO2";
-
-/// Whether this process has already said that a store holds `OSLO2` files.
-static WARNED: AtomicBool = AtomicBool::new(false);
+use super::{KeySource, Recipient, Store, dumpable, key};
 
 impl Store {
     /// Seal `value` as this store's key, to this store's recipients.
@@ -44,12 +34,6 @@ impl Store {
     ) -> Result<Plain, String> {
         let what = self.what(name);
         let parsed = native::parse(ciphertext).map_err(|e| format!("{what}: {e}"))?;
-        if parsed.legacy() && !self.reads_oslo2 {
-            return Err(format!(
-                "{what}: an OSLO2 file, which anybody holding a recipient's public half can write; \
-                 this store has refused them since it was rotated (`{REFUSE_OSLO2}` in secrets.conf)"
-            ));
-        }
         let _hidden = dumpable::Hidden::new();
         let writers = self.writers();
         let context = self.context(name);
@@ -61,12 +45,7 @@ impl Store {
                 };
                 tried += 1;
                 match native::open(&key, &writers, &context, &parsed) {
-                    Ok(value) => {
-                        if parsed.legacy() {
-                            self.warn_legacy(&what);
-                        }
-                        return Ok(value);
-                    }
+                    Ok(value) => return Ok(value),
                     Err(refused) if rank(&refused) > rank(&best) => best = refused,
                     Err(_) => {}
                 }
@@ -111,73 +90,6 @@ impl Store {
             Some(name) => format!("{}/{name}", self.name),
             None => self.name.clone(),
         }
-    }
-
-    fn warn_legacy(&self, what: &str) {
-        if WARNED.swap(true, Ordering::Relaxed) {
-            return;
-        }
-        crate::messages::warn(
-            "secret",
-            format!(
-                "{what} is an OSLO2 file, which anybody holding a recipient's public half could \
-                 have written; `oslo secret --store {} rotate` rewrites the store and refuses \
-                 OSLO2 from then on",
-                self.name
-            ),
-        );
-    }
-
-    /// The names among `names` whose file is `OSLO2`. The warning a read of one prints is held
-    /// back from here on, because [`Store::upgraded`] names them all at once.
-    pub(super) fn oslo2_names(&self, names: &[String]) -> Vec<String> {
-        if self.crypto != Crypto::Native {
-            return Vec::new();
-        }
-        WARNED.store(true, Ordering::Relaxed);
-        names
-            .iter()
-            .filter(|name| {
-                let path = self.path(name).ok();
-                let kept = path.and_then(|path| sync::read_kept(&path).ok().flatten());
-                kept.is_some_and(|kept| native::parse(&kept.sealed).is_ok_and(|p| p.legacy()))
-            })
-            .cloned()
-            .collect()
-    }
-
-    /// After a rotate: name every `OSLO2` file it rewrote, and refuse `OSLO2` from now on.
-    pub(super) fn upgraded(&self, names: &[String]) -> Result<(), String> {
-        if !names.is_empty() {
-            crate::messages::warn(
-                "secret",
-                format!(
-                    "{}: {} OSLO2 file(s) rewritten as OSLO3, and nothing could check who wrote \
-                     them; a value here you do not recognise was planted: {}",
-                    self.name,
-                    names.len(),
-                    names.join(", ")
-                ),
-            );
-        }
-        if self.reads_oslo2 {
-            self.refuse_oslo2()?;
-        }
-        Ok(())
-    }
-
-    /// Mark this store as holding no `OSLO2` file, so one that appears later is refused.
-    fn refuse_oslo2(&self) -> Result<(), String> {
-        let _held = conf::locked()?;
-        let mut declared = conf::read()?;
-        if declared
-            .section(&self.name)
-            .is_some_and(|s| s.refuses_oslo2)
-        {
-            return Ok(());
-        }
-        declared.add(&self.name, REFUSE_OSLO2);
-        declared.write()
     }
 
     /// Why nothing opened it: the most specific refusal any key gave, then every key source that

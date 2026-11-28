@@ -69,8 +69,6 @@ pub fn read(name: &str) -> Result<Option<ProfileKey>, String> {
     let Some(bytes) = crate::private::read(&path, SMALL, Links::Follow)?.map(Zeroizing::new) else {
         return Ok(None);
     };
-    // A key made by an older oslo sits in directories others may list; tightening is best-effort.
-    let _ = prepare(&path);
     std::str::from_utf8(&bytes)
         .map_err(|_| "not text".to_string())
         .and_then(decode)
@@ -135,15 +133,12 @@ fn fresh() -> Result<ProfileKey, String> {
     Ok(key)
 }
 
-/// `$XDG_STATE_HOME/oslo` and its `profiles/`, made or tightened to `0700`: both are oslo's.
+/// `$XDG_STATE_HOME/oslo/profiles`, and any missing parent, made at `0700`.
 fn prepare(path: &Path) -> Result<(), String> {
     let profiles = path
         .parent()
         .ok_or_else(|| format!("{}: has no directory to be in", path.display()))?;
-    if let Some(oslo) = profiles.parent() {
-        crate::private::own_directory(oslo)?;
-    }
-    crate::private::own_directory(profiles)
+    crate::private::directory(profiles)
 }
 
 /// What two machines compare to decide they mean the same profile.

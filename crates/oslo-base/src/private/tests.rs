@@ -109,26 +109,20 @@ fn a_fifo_is_refused_rather_than_waited_on() {
 }
 
 #[test]
-fn a_directory_is_made_private_and_an_owned_one_tightened() {
+fn a_directory_is_made_private_and_an_existing_one_left_alone() {
     let dir = tempfile::tempdir().expect("dir");
     let deep = dir.path().join("a/b");
     directory(&deep).expect("make");
     assert_eq!(mode_of(&deep), 0o700);
     assert_eq!(mode_of(&dir.path().join("a")), 0o700);
+    assert!(!loose(&deep));
 
     let open = dir.path().join("open");
     std::fs::create_dir(&open).expect("mkdir");
     std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     directory(&open).expect("exists");
-    assert_eq!(
-        mode_of(&open),
-        0o755,
-        "a directory nobody said oslo owns was changed"
-    );
+    assert_eq!(mode_of(&open), 0o755, "an existing directory was changed");
     assert!(loose(&open));
-    own_directory(&open).expect("own");
-    assert_eq!(mode_of(&open), 0o700);
-    assert!(!loose(&open));
 }
 
 #[test]

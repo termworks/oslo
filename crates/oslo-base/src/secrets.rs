@@ -111,8 +111,6 @@ pub struct Store {
     pub crypto: Crypto,
     /// How long a key or cipher command may run: `key timeout`, else [`child::DEFAULT_TIMEOUT`].
     pub timeout: Duration,
-    /// Whether an `OSLO2` file is still read. `rotate` ends it with `refuse OSLO2`.
-    pub reads_oslo2: bool,
 }
 
 impl Store {
@@ -128,9 +126,7 @@ impl Store {
             // the profile it belongs to, so one exported profile carries the history *and* the
             // secrets, and a machine has one secret on it rather than two.
             //
-            // `$OSLO_SECRET_IDENTITY` still wins, because it is somebody saying *this file* — a
-            // USB stick, an encrypted volume — and a variable that quietly stopped meaning anything
-            // would be worse than one that never existed.
+            // `$OSLO_SECRET_IDENTITY` wins over the profile: it names one key file for every store.
             keys.push(match named_identity() {
                 Some(path) if path.is_relative() => {
                     return Err(format!(
@@ -170,7 +166,6 @@ impl Store {
             timeout: section
                 .and_then(|s| s.timeout)
                 .unwrap_or(child::DEFAULT_TIMEOUT),
-            reads_oslo2: !section.is_some_and(|s| s.refuses_oslo2),
         })
     }
 

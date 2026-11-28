@@ -92,17 +92,10 @@ pub fn in_a_repository(path: &Path) -> Option<PathBuf> {
 
 pub(super) use crate::repo::is_repository;
 
-/// Make `store`'s directory ready to write into, and say so when it is not private.
-///
-/// The directory oslo chose for the store is made, or tightened to, `0700`. One named in
-/// `secrets.conf`, or reached through a symbolic link, is only made when missing: changing the
-/// mode of somebody's own directory is theirs to do, so a loose one gets a warning instead.
+/// Make `store`'s directory ready to write into, at `0700` when it is missing, and warn when an
+/// existing one is not private.
 pub(super) fn prepare(store: &Store) -> Result<(), String> {
-    let chosen = default_directory(&store.name).ok() != Some(store.directory.clone());
-    match chosen {
-        true => crate::private::directory(&store.directory)?,
-        false => crate::private::own_directory(&store.directory)?,
-    }
+    crate::private::directory(&store.directory)?;
     if crate::private::loose(&store.directory) {
         crate::messages::warn(
             "secret",

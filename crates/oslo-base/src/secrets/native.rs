@@ -25,8 +25,6 @@
 //! covers the stanzas whole. A reader accepts a file only when its writer is in the list it is
 //! handed, or is the reader's own key.
 //!
-//! `OSLO2`, the format before this one, is still read by `native/legacy.rs`: no writer, and no AAD.
-//!
 //! # What is deliberately not here
 //!
 //! Not the age *format*. `age -d` will not open these files and is not meant to: what was worth
@@ -37,8 +35,6 @@
 //! No passphrase, and no key derivation from one: the secret is a file at mode `0600`, like
 //! `~/.ssh/id_ed25519`.
 
-mod legacy;
-
 use base64::Engine;
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
@@ -48,11 +44,8 @@ use zeroize::Zeroizing;
 /// What every file begins with, before its version byte.
 const MAGIC: &[u8] = b"OSLO";
 
-/// The version this writes.
+/// The version this writes and reads.
 const CURRENT: u8 = b'3';
-
-/// The version `legacy` reads.
-const OLD: u8 = b'2';
 
 /// The nonce XChaCha takes.
 const NONCE: usize = 24;
@@ -153,19 +146,11 @@ impl std::fmt::Display for Refused {
 /// One file, split into its parts and checked for length, before any key is tried.
 #[derive(Debug)]
 pub struct Parsed<'a> {
-    /// `None` for an `OSLO2` file, which names no writer.
-    writer: Option<[u8; KEY]>,
+    writer: [u8; KEY],
     header: &'a [u8],
     stanzas: &'a [u8],
     nonce: &'a [u8],
     sealed: &'a [u8],
-}
-
-impl Parsed<'_> {
-    /// Whether this is an `OSLO2` file, which anybody holding a public half could have written.
-    pub fn legacy(&self) -> bool {
-        self.writer.is_none()
-    }
 }
 
 /// Split a file into its parts.
@@ -175,18 +160,14 @@ pub fn parse(file: &[u8]) -> Result<Parsed<'_>, Refused> {
         .strip_prefix(MAGIC)
         .ok_or_else(|| format("no OSLO header"))?;
     let (version, rest) = rest.split_first().ok_or_else(|| format("no version"))?;
-    let (writer, rest) = match *version {
-        CURRENT if rest.len() >= KEY => {
-            let (writer, rest) = rest.split_at(KEY);
-            (
-                Some(writer.try_into().expect("a split of exactly 32")),
-                rest,
-            )
-        }
-        CURRENT => return Err(format("it stops inside the header")),
-        OLD => (None, rest),
-        _ => return Err(format("a version of the format this oslo does not know")),
-    };
+    if *version != CURRENT {
+        return Err(format("a version of the format this oslo does not know"));
+    }
+    if rest.len() < KEY {
+        return Err(format("it stops inside the header"));
+    }
+    let (writer, rest) = rest.split_at(KEY);
+    let writer: [u8; KEY] = writer.try_into().expect("a split of exactly 32");
     let (count, rest) = rest
         .split_first()
         .ok_or_else(|| format("it stops before the recipients"))?;
@@ -311,9 +292,7 @@ pub fn open(
     context: &Context,
     file: &Parsed,
 ) -> Result<Plain, Refused> {
-    let Some(writer) = file.writer else {
-        return legacy::open(secret, file);
-    };
+    let writer = file.writer;
     let secret = StaticSecret::from(*secret);
     let mine = PublicKey::from(&secret).to_bytes();
     let ss = secret.diffie_hellman(&PublicKey::from(writer));

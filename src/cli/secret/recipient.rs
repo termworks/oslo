@@ -63,9 +63,7 @@ pub fn run(store: &Store, args: &[String]) -> i32 {
 /// The list, with what this binary makes of each.
 pub fn show(store: &Store) {
     if store.recipients.is_empty() {
-        // **The implied one is printed, not merely named.** It is the half somebody else puts in
-        // their `recipient add`, and with the key derived from the profile there is nowhere else to
-        // read it from — `key init` used to be that place and no longer exists.
+        // The implied one is printed: it is the half somebody else puts in their `recipient add`.
         match mine(store) {
             Ok(Some(published)) => println!("recipient {published}   implied, until one is added"),
             Ok(None) => {
