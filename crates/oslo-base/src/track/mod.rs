@@ -103,9 +103,7 @@ pub fn store() -> Option<&'static Track> {
 /// wrote. `None` when neither `$XDG_DATA_HOME` nor `$HOME` is knowable — a container's `nobody` —
 /// which must run without a store rather than fail.
 ///
-/// One store per profile, holding everything: the event log, the aggregate, the directories. It used
-/// to be `<profile>.kv` flat in `<data>/oslo/`; see [`profile::store_path`] for why it moved.
-/// Nothing adopts a store written under the old name — a file this did not write is yours.
+/// One store per profile, holding everything: the event log, the aggregate, the directories.
 pub fn default_path(xdg_data: Option<&str>, home: Option<&str>) -> Option<PathBuf> {
     profile::store_path(xdg_data, home, "db")
 }

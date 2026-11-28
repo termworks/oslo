@@ -131,34 +131,6 @@ fn deletion_wins_a_same_revision_conflict() {
 }
 
 #[test]
-fn legacy_identity_uses_persisted_key_and_value() {
-    let one = EventId::legacy(b"key", b"value");
-    assert_eq!(one, EventId::legacy(b"key", b"value"));
-    assert_ne!(one, EventId::legacy(b"key", b"other"));
-}
-
-#[test]
-fn divergent_legacy_completions_get_a_deterministic_winner() {
-    let id = EventId::legacy(b"key", b"value");
-    let entry = Entry::new("echo common", "sh");
-    let mut success = HistoryEvent::legacy(id, &entry, 17);
-    success.completion = Some(HistoryCompletion {
-        cwd: "/work".to_string(),
-        root: None,
-        status: Some(0),
-        duration_ms: 1,
-        segments: Vec::new(),
-    });
-    let mut failure = success.clone();
-    failure.completion.as_mut().expect("completion").status = Some(1);
-    settle_legacy_tie(&mut success);
-    settle_legacy_tie(&mut failure);
-
-    assert_ne!(success.tie_breaker, failure.tie_breaker);
-    assert_eq!(success.preferred(&failure), failure.preferred(&success));
-}
-
-#[test]
 fn disjoint_databases_converge_and_repeat_without_changes() {
     let dir = tempfile::tempdir().expect("temp dir");
     let left_path = dir.path().join("left.kv");
@@ -450,37 +422,6 @@ fn a_permissions_failure_leaves_both_databases_unchanged() {
         std::fs::read(&right_path).expect("right after"),
         before_right
     );
-}
-
-#[test]
-fn copied_schema_two_history_gets_the_same_legacy_identity() {
-    let dir = tempfile::tempdir().expect("temp dir");
-    let source_path = dir.path().join("source.kv");
-    let source = Track::open(&source_path).expect("source");
-    record(&source, "echo common", "/common", 0);
-    source
-        .store
-        .write(|writer| {
-            writer.clear(Tree::SyncEvent);
-            writer.clear(Tree::HistoryEvent);
-            writer.clear(Tree::EventProjection);
-            set_meta(writer, SCHEMA, 2)
-        })
-        .expect("downgrade fixture");
-    drop(source);
-    let left_path = dir.path().join("left.kv");
-    let right_path = dir.path().join("right.kv");
-    std::fs::copy(&source_path, &left_path).expect("left copy");
-    std::fs::copy(&source_path, &right_path).expect("right copy");
-
-    let left = Track::open(&left_path).expect("left migrates");
-    let right = Track::open(&right_path).expect("right migrates");
-    let left_event = left.events(&HistoryFilter::default());
-    let right_event = right.events(&HistoryFilter::default());
-    assert_eq!(left_event.len(), 1);
-    assert_eq!(left_event[0].id, right_event[0].id);
-    assert_eq!(left.history_status().schema, 3);
-    assert_eq!(right.history_status().schema, 3);
 }
 
 #[test]

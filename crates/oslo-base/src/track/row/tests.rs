@@ -23,8 +23,8 @@ fn a_directory_reads_back_as_the_row_it_was_written_from() {
 }
 
 #[test]
-fn a_directory_without_origin_fields_is_local_legacy_data() {
-    let old = Key::new()
+fn a_directory_missing_a_field_is_not_a_row() {
+    let short = Key::new()
         .signed(1)
         .signed(2)
         .signed(3)
@@ -33,9 +33,7 @@ fn a_directory_without_origin_fields_is_local_legacy_data() {
         .text("old")
         .text("/w")
         .done();
-    let row = DirRow::decode(&old).expect("legacy directory");
-    assert!(row.host.is_empty());
-    assert!(!row.remote);
+    assert_eq!(DirRow::decode(&short), None);
 }
 
 /// The two nulls, which SQL spelled and this has to encode. Neither may come back as a zero,
@@ -68,15 +66,9 @@ fn a_null_column_reads_back_as_absent_rather_than_as_zero() {
     assert_eq!(back.fails, 0, "and it is not a failure either");
 }
 
-/// **A row written before sessions and hosts existed still decodes.**
-///
-/// The two fields are appended, and a missing trailing field reads as empty rather than
-/// failing the whole row — otherwise upgrading oslo would silently discard a history somebody
-/// has been building for months.
 #[test]
-fn a_row_without_the_newer_fields_still_decodes() {
-    // Exactly what the old encoder produced: six numbers and the head, and nothing after.
-    let old = Key::with_capacity(48)
+fn a_run_missing_a_field_is_not_a_row() {
+    let short = Key::with_capacity(48)
         .signed(7)
         .signed(1)
         .signed(1_700_000_000)
@@ -85,11 +77,7 @@ fn a_row_without_the_newer_fields_still_decodes() {
         .signed(90)
         .text("cargo")
         .done();
-    let back = RunRow::decode(&old).expect("an old row must still decode");
-    assert_eq!(back.runs, 7);
-    assert_eq!(back.head, "cargo");
-    assert!(back.session.is_empty(), "no session to claim");
-    assert!(back.host.is_empty());
+    assert_eq!(RunRow::decode(&short), None);
 }
 
 /// And a row written now round trips both.

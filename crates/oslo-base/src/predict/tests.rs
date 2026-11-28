@@ -102,8 +102,8 @@ fn the_order_it_is_fed_in_is_the_order_it_learns() {
     );
 }
 
-/// A row from before sessions were recorded is skipped rather than filed under a shared stream,
-/// which would teach transitions between shells that never spoke to each other.
+/// A row with no session is skipped rather than filed under a shared stream, which would teach
+/// transitions between shells that never spoke to each other.
 #[test]
 fn a_row_with_no_session_is_not_learned() {
     let mut model = Model::new();

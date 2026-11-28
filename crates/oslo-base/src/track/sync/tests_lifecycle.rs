@@ -1,4 +1,5 @@
 use super::*;
+use crate::track::db::set_meta;
 use crate::track::{Run, Step, Track, Visit};
 
 fn record(track: &Track, line: &str, cwd: &str, status: i32) -> EventId {
@@ -457,68 +458,20 @@ fn administrative_reads_never_replace_or_create_a_file() {
 }
 
 #[test]
-fn a_partial_schema_migration_resumes_without_duplicates() {
+fn a_file_of_an_older_schema_is_not_written() {
     let dir = tempfile::tempdir().expect("temp dir");
-    let path = dir.path().join("resume.kv");
+    let path = dir.path().join("older.kv");
     let track = Track::open(&path).expect("fixture");
-    for line in ["one", "two", "three", "four", "five"] {
-        track.append(line, "sh").expect("append");
-    }
-    let first = track
-        .store
-        .read(|reader| {
-            reader.find(Tree::History, &Span::all(), |key, value| {
-                Some((
-                    key.to_vec(),
-                    value.to_vec(),
-                    super::super::log::id_of_key(key)?,
-                ))
-            })
-        })
-        .expect("newest row");
+    track.append("echo ok", "sh").expect("append");
     track
         .store
-        .write(|writer| {
-            writer.clear(Tree::SyncEvent);
-            writer.clear(Tree::HistoryEvent);
-            writer.clear(Tree::EventProjection);
-            migrate_row(writer, &first.0, &first.1)?;
-            set_meta(writer, MIGRATION_CURSOR, first.2.saturating_sub(1) as i64)?;
-            set_meta(writer, SCHEMA, 2)
-        })
-        .expect("partial migration");
+        .write(|writer| set_meta(writer, SCHEMA, 2))
+        .expect("older fixture");
     drop(track);
 
-    let resumed = Track::open(&path).expect("resume");
-    let events = resumed.events(&HistoryFilter::default());
-    assert_eq!(events.len(), 5);
-    let unique: BTreeSet<EventId> = events.iter().map(|event| event.id).collect();
-    assert_eq!(unique.len(), 5);
-    assert_eq!(resumed.history_status().schema, 3);
-    drop(resumed);
-    let reopened = Track::open(&path).expect("idempotent reopen");
-    assert_eq!(reopened.events(&HistoryFilter::default()).len(), 5);
-}
-
-#[test]
-fn malformed_legacy_history_is_not_stamped_as_migrated() {
-    let dir = tempfile::tempdir().expect("temp dir");
-    let path = dir.path().join("malformed.kv");
-    let track = Track::open(&path).expect("fixture");
-    let id = track.append("echo ok", "sh").expect("append");
-    track
-        .store
-        .write(|writer| {
-            writer.put(Tree::History, super::super::log::slot(id), b"bad".to_vec())?;
-            writer.clear(Tree::SyncEvent);
-            writer.clear(Tree::HistoryEvent);
-            writer.clear(Tree::EventProjection);
-            set_meta(writer, SCHEMA, 2)
-        })
-        .expect("corrupt fixture");
-    drop(track);
-
-    assert!(Track::open(&path).is_none());
+    let older = Track::open(&path).expect("it opens");
+    assert!(!older.is_writable());
+    drop(older);
     let store = Store::open_existing(&path, true).expect("read-only store");
     assert_eq!(store.read(|reader| meta(reader, SCHEMA)), Some(2));
 }

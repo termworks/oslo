@@ -164,10 +164,10 @@ impl Track {
         let _open_lock = super::kv::open_lock(path)?;
         let store = Store::open(path)?;
         let found = store.read(|r| Some(meta(r, SCHEMA).unwrap_or(0)))?;
-        let writable = found <= SCHEMA_VERSION;
-        if writable && found != SCHEMA_VERSION {
-            super::sync::migrate(&store, found)?;
+        if found == 0 {
+            store.write(|writer| set_meta(writer, SCHEMA, SCHEMA_VERSION))?;
         }
+        let writable = found == 0 || found == SCHEMA_VERSION;
         Some(Track {
             store,
             writable,
@@ -210,7 +210,7 @@ impl Track {
         })
     }
 
-    /// Whether this store will accept writes. False only for a file from a future version.
+    /// Whether this store will accept writes. False for a file of any other schema.
     pub fn is_writable(&self) -> bool {
         self.writable
     }

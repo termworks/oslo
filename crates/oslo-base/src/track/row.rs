@@ -128,11 +128,8 @@ impl DirRow {
         let path = fields.text()?.into_owned();
         let base = fields.text()?.into_owned();
         let root = fields.text()?;
-        let host = fields
-            .text()
-            .map(|host| host.into_owned())
-            .unwrap_or_default();
-        let remote = fields.int().unwrap_or(0) != 0;
+        let host = fields.text()?.into_owned();
+        let remote = fields.int()? != 0;
         Some(DirRow {
             path,
             base,
@@ -252,9 +249,6 @@ impl RunRow {
             .signed(self.total_ms)
             .signed(self.max_ms)
             .text(&self.head)
-            // **Appended, never inserted.** A store written by an older oslo has neither field;
-            // `decode` treats a missing trailing field as empty, so an upgrade reads old rows
-            // rather than discarding a history somebody has been building for months.
             .text(&self.session)
             .text(&self.host)
             .done()
@@ -269,10 +263,8 @@ impl RunRow {
         let total_ms = fields.signed()?;
         let max_ms = fields.signed()?;
         let head = fields.text()?.into_owned();
-        // Missing trailing fields are empty, not a decode failure — that is what makes a store
-        // written before these existed still readable.
-        let session = fields.text().map(|t| t.into_owned()).unwrap_or_default();
-        let host = fields.text().map(|t| t.into_owned()).unwrap_or_default();
+        let session = fields.text()?.into_owned();
+        let host = fields.text()?.into_owned();
         Some(RunRow {
             head,
             session,

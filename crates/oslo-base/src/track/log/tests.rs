@@ -83,14 +83,12 @@ fn a_row_records_the_session_and_its_position_in_it() {
     assert!(!entries[0].rewritten, "a line nobody rewrote says so");
 }
 
-/// A row written before these fields existed still reads. The encoding is appended to, never
-/// reordered, so an older store is readable rather than a migration.
+/// A row missing a field is skipped, not read with defaults.
 #[test]
-fn a_row_from_an_older_oslo_reads_back_without_a_session() {
+fn a_row_missing_a_field_is_skipped() {
     let (_dir, history) = temp_db();
-    // Exactly what the old encoder wrote: line, mode, timestamp, and nothing after it.
     let value = Key::with_capacity(32)
-        .text("old line")
+        .text("short line")
         .text(MODE_SHELL)
         .int(1_700_000_000)
         .done();
@@ -98,11 +96,7 @@ fn a_row_from_an_older_oslo_reads_back_without_a_session() {
         .store
         .write(|writer| writer.put(Tree::History, slot(1), value));
 
-    let entries = history.recent(10);
-    assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].line, "old line");
-    assert_eq!(entries[0].session, 0, "no session recorded, not session 0");
-    assert_eq!(entries[0].seq, 0);
+    assert!(history.recent(10).is_empty());
 }
 
 /// Opening creates the directory as well as the file — a fresh machine has neither.

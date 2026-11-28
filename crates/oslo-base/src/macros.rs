@@ -364,7 +364,7 @@ pub fn get(store: &Store, kind: Kind, name: &str) -> Option<Entry> {
 /// Database records only: a script is read with [`scripts::get`].
 pub fn stored(store: &Store, kind: Kind, name: &str) -> Option<Entry> {
     let stored = crate::store::get(store, &key(kind, name))?;
-    Some(decode(kind, name, &String::from_utf8_lossy(&stored)))
+    decode(kind, name, &String::from_utf8_lossy(&stored))
 }
 
 /// The header line a record starts with, and then the body exactly as it was written.
@@ -379,10 +379,7 @@ pub fn stored(store: &Store, kind: Kind, name: &str) -> Option<Entry> {
 /// git status --short
 /// ```
 ///
-/// The leading number is the format. Format `1` is the same line without the last three fields and
-/// is still read, taking a fresh stamp; a record that starts with neither is read as a bare body
-/// from before there were fields at all. Both cost one comparison, and mean a store written by an
-/// older oslo opens rather than explodes.
+/// The leading number is the format, and `2` is the only one read.
 ///
 /// **The three sync fields go last** so that the ones a person might read are at the front.
 fn encode(entry: &Entry) -> String {
@@ -413,47 +410,38 @@ fn unhex(text: &str) -> Option<[u8; 16]> {
     Some(bytes)
 }
 
-fn decode(kind: Kind, name: &str, stored: &str) -> Entry {
-    let (header, body) = match stored.split_once('\n') {
-        Some((header, body)) if header.starts_with("2 ") || header.starts_with("1 ") => {
-            (header, body)
-        }
-        // No header: a body and nothing else. On, untagged, and undated.
-        _ => {
-            return Entry {
-                kind,
-                name: name.to_string(),
-                body: stored.to_string(),
-                created: 0,
-                tags: Vec::new(),
-                active: true,
-                stamp: Stamp::first().unwrap_or(UNSTAMPED),
-            };
-        }
+/// A record read back, or `None` when it is not one [`encode`] wrote.
+fn decode(kind: Kind, name: &str, stored: &str) -> Option<Entry> {
+    let (header, body) = stored.split_once('\n')?;
+    let mut fields = header.strip_prefix("2 ")?.split(' ');
+    let created = fields.next()?.parse().ok()?;
+    let active = match fields.next()? {
+        "on" => true,
+        "off" => false,
+        _ => return None,
     };
-    let mut fields = header.split(' ').skip(1);
-    let created = fields.next().and_then(|n| n.parse().ok()).unwrap_or(0);
-    let active = fields.next() != Some("off");
     let tags = fields
-        .next()
-        .map(|tags| {
-            tags.split(',')
-                .filter(|tag| !tag.is_empty())
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default();
-    // A record written before there were sync fields gets a fresh stamp, which is the right answer:
-    // it has never been synced, so revision one is the truth about it.
-    let stamp = match (fields.next(), fields.next(), fields.next()) {
-        (Some(revision), Some(state), Some(tie)) => Stamp {
-            revision: revision.parse().unwrap_or(1),
-            deleted: state == "dead",
-            tie_breaker: unhex(tie).unwrap_or([0; 16]),
-        },
-        _ => Stamp::first().unwrap_or(UNSTAMPED),
+        .next()?
+        .split(',')
+        .filter(|tag| !tag.is_empty())
+        .map(str::to_string)
+        .collect();
+    let revision = fields.next()?.parse().ok()?;
+    let deleted = match fields.next()? {
+        "live" => false,
+        "dead" => true,
+        _ => return None,
     };
-    Entry {
+    let tie_breaker = unhex(fields.next()?)?;
+    if fields.next().is_some() {
+        return None;
+    }
+    let stamp = Stamp {
+        revision,
+        deleted,
+        tie_breaker,
+    };
+    Some(Entry {
         kind,
         name: name.to_string(),
         body: body.to_string(),
@@ -461,7 +449,7 @@ fn decode(kind: Kind, name: &str, stored: &str) -> Entry {
         tags,
         active,
         stamp,
-    }
+    })
 }
 
 /// Turn one on or off, and answer what it now is. `None` if there is no such macro.
