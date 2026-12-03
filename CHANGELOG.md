@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.8.3] - 2026-12-03
+
+### <!-- 0 -->⛰️  Features
+
+- Add ssh forwarding and tpm2 keys
+
+### <!-- 2 -->🚜 Refactor
+
+- Remove the old hook names
+- Remove the legacy history paths
+- Remove every legacy path
+
 ## [0.8.2] - 2026-11-28
 
 ### <!-- 0 -->⛰️  Features
