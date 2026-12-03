@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.8.4] - 2026-12-03
+
+### <!-- 1 -->🐛 Bug Fixes
+
+- Export clean oslo derivation names
+
+### <!-- 7 -->⚙️ Miscellaneous Tasks
+
+- Sync muros config onto develop
+
 ## [0.8.3] - 2026-12-03
 
 ### <!-- 0 -->⛰️  Features
