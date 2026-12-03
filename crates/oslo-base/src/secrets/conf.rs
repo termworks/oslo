@@ -76,8 +76,6 @@ pub struct Section {
     pub hooked: bool,
     /// `key timeout`: how long a key or cipher command may take.
     pub timeout: Option<Duration>,
-    /// `refuse OSLO2`: a file in the format before writers were authenticated is refused.
-    pub refuses_oslo2: bool,
 }
 
 /// The whole file: the lines as written, and what they mean.
@@ -95,10 +93,7 @@ pub struct Conf {
 pub fn locked() -> Result<crate::private::Lock, String> {
     let path = path().ok_or("no $XDG_STATE_HOME and no $HOME, so there is nowhere for it")?;
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        match named() {
-            Some(_) => crate::private::directory(parent)?,
-            None => crate::private::own_directory(parent)?,
-        }
+        crate::private::directory(parent)?;
     }
     crate::private::lock_file(&path.with_extension("lock"), false)
 }
@@ -173,7 +168,7 @@ pub fn parse(text: &str) -> Result<Conf, String> {
             // nothing — the key and the recipients belong to whatever program the store names — and
             // a line that quietly did nothing is how somebody comes to believe a colleague can read
             // a store they cannot.
-            ("key" | "recipient" | "refuse", Some(_)) if !cfg!(feature = "crypt") => {
+            ("key" | "recipient", Some(_)) if !cfg!(feature = "crypt") => {
                 return Err(format!(
                     "line {at}: this oslo has no built-in crypto, so `{verb}` means nothing here — \
                      the key and the recipients are the business of the `encrypt`/`decrypt command` \
@@ -181,10 +176,6 @@ pub fn parse(text: &str) -> Result<Conf, String> {
                 ));
             }
             ("recipient", Some(section)) => section.recipients.push(rest.to_string()),
-            ("refuse", Some(section)) => match rest {
-                "OSLO2" => section.refuses_oslo2 = true,
-                _ => return Err(format!("line {at}: `refuse` takes OSLO2 and nothing else")),
-            },
             ("key", Some(section)) => section
                 .keys
                 .push(KeySource::parse(rest).map_err(|e| format!("line {at}: {e}"))?),
@@ -290,16 +281,12 @@ impl Conf {
     /// Write it back where [`path`] says, mode `0600` and atomically — it names key paths, and a
     /// half-written one would be a store with half a recipient list.
     ///
-    /// `$XDG_STATE_HOME/oslo` is oslo's and is made or tightened to `0700`; the directory of a
-    /// `$OSLO_SECRET_CONF` is somebody's choice and is only made when missing. A symbolic link at
-    /// the file's own path is replaced by the file, and its target is left as it was.
+    /// Its directory is made at `0700` when it is missing. A symbolic link at the file's own path
+    /// is replaced by the file, and its target is left as it was.
     pub fn write(&self) -> Result<(), String> {
         let path = path().ok_or("no $XDG_STATE_HOME and no $HOME, so there is nowhere for it")?;
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            match named() {
-                Some(_) => crate::private::directory(parent)?,
-                None => crate::private::own_directory(parent)?,
-            }
+            crate::private::directory(parent)?;
         }
         crate::private::replace(&path, self.text().as_bytes())
     }

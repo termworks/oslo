@@ -56,6 +56,8 @@ mod remove;
 mod scratch;
 pub(crate) mod shopt;
 pub(crate) mod spawn;
+#[cfg(feature = "secrets")]
+mod ssh;
 mod status;
 mod suspend;
 #[cfg(feature = "scratch")]
@@ -175,6 +177,8 @@ pub fn register_default_builtins(env: &mut Environment) {
     // else it hands over to the program. See `make.rs`.
     #[cfg(feature = "make")]
     env.register_custom_builtin("make", builtin_make);
+    #[cfg(feature = "secrets")]
+    env.register_custom_builtin("ssh", ssh::builtin_ssh);
     env.register_custom_builtin("eval", builtin_eval);
     env.register_custom_builtin(".", builtin_source);
     env.register_custom_builtin("source", builtin_source);

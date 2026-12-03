@@ -14,7 +14,6 @@ fn store(at: &Path, name: &str) -> Store {
         recipients: Vec::new(),
         crypto: Crypto::Native,
         timeout: crate::secrets::child::DEFAULT_TIMEOUT,
-        reads_oslo2: true,
     }
 }
 
@@ -44,13 +43,11 @@ fn a_header_survives_being_written_down() {
     assert_eq!(read, kept);
 }
 
-/// A file written before there were stamps opens, and counts as never having been synced.
+/// A body with no header is damaged, not a revision of anything.
 #[test]
-fn a_body_with_no_header_is_revision_one() {
-    let read = unwrap(b"OSLO2 and then some sealed bytes").expect("no header");
-    assert_eq!(read.stamp.revision, 1);
-    assert!(!read.stamp.deleted);
-    assert_eq!(read.sealed, b"OSLO2 and then some sealed bytes");
+fn a_body_with_no_header_is_refused() {
+    let refused = unwrap(b"OSLO3 and then some sealed bytes").expect_err("read");
+    assert!(refused.contains("no OSLOSEC1 header"), "{refused}");
 }
 
 /// **The point of the header being outside the ciphertext**: reading a stamp needs no key at all.

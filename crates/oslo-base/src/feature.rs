@@ -107,6 +107,11 @@ pub const FEATURES: &[Feature] = &[
         provides: &["rm"],
         about: "the rm builtin; off means /usr/bin/rm",
     },
+    Feature {
+        name: "ssh",
+        provides: &["ssh"],
+        about: "the ssh builtin: automatic secret forwarding; off means /usr/bin/ssh",
+    },
 ];
 
 /// The features something on a hot path asks about by index.
@@ -122,6 +127,7 @@ pub mod at {
     pub const MARKS: usize = 5;
     pub const FINDER: usize = 6;
     pub const RM: usize = 7;
+    pub const SSH: usize = 8;
 }
 
 /// Which features are **off**. Bit `n` is `FEATURES[n]`. See the module note on why it is inverted.
@@ -219,6 +225,7 @@ mod tests {
             (at::MARKS, "marks"),
             (at::FINDER, "finder"),
             (at::RM, "rm"),
+            (at::SSH, "ssh"),
         ] {
             assert_eq!(
                 FEATURES[index].name, name,

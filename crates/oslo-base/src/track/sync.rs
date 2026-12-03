@@ -1,10 +1,9 @@
-use super::db::{SCHEMA, SCHEMA_VERSION, capped, insert_imported_dir, meta, read_dir, set_meta};
+use super::db::{SCHEMA, SCHEMA_VERSION, capped, insert_imported_dir, meta, read_dir};
 use super::kv::{Fields, Key, Span, Store, Tree, Walk, Writer};
 use super::log::Entry;
 use super::outcome::Outcome;
 use super::row::{DirRow, RunRow, key};
 use super::stamp::Stamp;
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{Display, Formatter};
 use std::path::Path;
@@ -13,8 +12,7 @@ use std::str::FromStr;
 const EVENT_FORMAT: u64 = 1;
 const PROJECTION_FORMAT: u64 = 1;
 const NEVER: i64 = i64::MIN;
-const MIGRATION_CURSOR: &str = "sync_migration_before";
-const MIGRATION_BATCH: usize = 256;
+const BATCH: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct EventId(pub [u8; 32]);
@@ -24,14 +22,6 @@ impl EventId {
         let mut bytes = [0; 32];
         getrandom::fill(&mut bytes).ok()?;
         Some(EventId(bytes))
-    }
-
-    fn legacy(key: &[u8], value: &[u8]) -> EventId {
-        let mut digest = Sha256::new();
-        digest.update((key.len() as u64).to_be_bytes());
-        digest.update(key);
-        digest.update(value);
-        EventId(digest.finalize().into())
     }
 }
 
@@ -117,29 +107,6 @@ impl HistoryEvent {
             rewritten: entry.rewritten,
             completion: None,
         })
-    }
-
-    fn legacy(id: EventId, entry: &Entry, recorded_at: u64) -> HistoryEvent {
-        let mut tie_breaker = [0; 16];
-        tie_breaker.copy_from_slice(&id.0[..16]);
-        HistoryEvent {
-            id,
-            revision: 1,
-            deleted: false,
-            tie_breaker,
-            line: entry.line.clone(),
-            mode: entry.mode.clone(),
-            recorded_at,
-            host: String::new(),
-            session: if entry.session != 0 {
-                format!("legacy-{}", entry.session)
-            } else {
-                String::new()
-            },
-            seq: entry.seq,
-            rewritten: entry.rewritten,
-            completion: None,
-        }
     }
 
     /// Which of two copies of the same event survives.
@@ -334,11 +301,6 @@ fn encode_event(event: &HistoryEvent) -> Vec<u8> {
     value.done()
 }
 
-fn settle_legacy_tie(event: &mut HistoryEvent) {
-    let digest = Sha256::digest(encode_event(event));
-    event.tie_breaker.copy_from_slice(&digest[..16]);
-}
-
 fn decode_event(id: EventId, value: &[u8]) -> Option<HistoryEvent> {
     let mut fields = Fields::of(value);
     (fields.int()? == EVENT_FORMAT).then_some(())?;
@@ -522,13 +484,11 @@ mod projection;
 
 pub use admin::{status_file, sync_files, verify_file};
 pub(in crate::track) use projection::{
-    append_local, complete_local, hide_local, migrate, rewrite_local, tombstone_local,
+    append_local, complete_local, hide_local, rewrite_local, tombstone_local,
 };
 
 #[cfg(test)]
 use admin::{checked_events, reconcile, write_winners};
-#[cfg(test)]
-use projection::migrate_row;
 #[cfg(test)]
 mod tests_lifecycle;
 #[cfg(test)]

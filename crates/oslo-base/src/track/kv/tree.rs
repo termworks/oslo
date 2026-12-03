@@ -8,8 +8,7 @@
 ///
 /// An enum rather than a string at the call site: a typo in `"run"` is not a compile error, it is
 /// a second bucket that is always empty, and the symptom is "it stopped suggesting anything".
-/// Adding a bucket means adding a variant here — which is also the list of everything a migration
-/// would have to walk.
+/// Adding a bucket means adding a variant here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tree {
     /// `dir_id -> the directory's row`. `dir_id` is an integer so that everything referring to a
@@ -75,8 +74,7 @@ impl Tree {
         }
     }
 
-    /// Every bucket of the *tracking* store, for a sweep or a migration that has to visit all of
-    /// them.
+    /// Every bucket of the *tracking* store, for a sweep that has to visit all of them.
     ///
     /// [`Tree::Plugin`] is deliberately absent: it never appears in the same file as these, and a
     /// sweep that looked for it in the tracking store would be looking for a bucket that is not

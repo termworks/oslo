@@ -50,11 +50,9 @@ $XDG_STATE_HOME/oslo/profiles/default.key     the profile's key, which every sto
 $XDG_STATE_HOME/oslo/secrets.conf             which stores exist, and what each is made of
 ```
 
-**Private from the first write.** A store directory oslo chose, `$XDG_STATE_HOME/oslo` and its
-`profiles/` are made at `0700`, and an existing one that is looser is tightened to `0700` the next
-time oslo writes into it. A `directory` you named in `secrets.conf` is made `0700` when it is
-missing and otherwise left alone: oslo does not change the mode of your directory, and warns on
-every write while other users can list it. Every file is `0600` from the moment it exists.
+**Private from the first write.** A store directory, `$XDG_STATE_HOME/oslo` and its `profiles/`
+are made at `0700` when they are missing. An existing directory keeps its mode, and a store's warns
+on every write while other users can list it. Every file is `0600` from the moment it exists.
 
 The mechanism is the one that decides **where a store can be used**, so it is worth its own table:
 
@@ -104,8 +102,8 @@ key, salted with the store's name — so a machine keeps one secret rather than 
 `oslo profile export` carries the history *and* the secrets in one step. Two stores under one
 profile still have different keys, so a file from one cannot be opened with the other's.
 
-`$OSLO_SECRET_IDENTITY` still wins when it is set, and `key file`/`key command` still override per
-store: naming a file is somebody saying *this one*, and that has to keep meaning what it says.
+`$OSLO_SECRET_IDENTITY` wins over the profile when it is set, and `key file`/`key command` override
+it per store: naming a file is somebody saying *this one*.
 
 The two halves look different on purpose, because one of them is safe to publish and the other is
 not:
@@ -194,31 +192,6 @@ A file that does not open says which of four things went wrong, and never prints
 | `… the body fails its check: the file was changed or damaged after it was written` | a stanza opens, and the body does not |
 | `not a sealed file this oslo reads: …` | truncated, or not this format |
 
-### Files from before: `OSLO2`
-
-The format before this one had no writer and no AAD:
-
-```
-OSLO2 │ n │ n × [ ephemeral public (32) │ wrapped file key (48) ] │ nonce (24) │ ciphertext ‖ tag
-```
-
-Anybody with a recipient's public half could write an `OSLO2` file that opened, and one could be
-renamed, moved, or have a stanza stripped. **It is read until the store is rotated, and refused
-after.**
-
-* A read of an `OSLO2` file works, and prints one warning per process naming it.
-* `oslo secret rotate` rewrites every file as `OSLO3`, then writes `refuse OSLO2` into that store's
-  section of `secrets.conf`. From then on an `OSLO2` file in that store is refused.
-* **Nothing can tell a forged `OSLO2` file from a real one**, so `rotate` upgrades whatever is there.
-  It names every `OSLO2` file it rewrote; check those values, because one you do not recognise was
-  planted before the upgrade.
-* An `OSLO2` file that arrives later, from a machine still running an older oslo, is refused.
-  Upgrade oslo there first. Deleting the `refuse OSLO2` line reads them again until the next
-  `rotate`.
-
-A store that has never held an `OSLO2` file can be made strict at once: `rotate` on it rewrites
-nothing and writes the line.
-
 ### Keys in memory
 
 Store keys, profile keys, file keys, wrapping keys, ephemeral secrets and the decrypted value are
@@ -278,7 +251,6 @@ key command pass show oslo/key
 key timeout 30s                               # how long a command here may take
 recipient OSLO-PUB-1:jmtSV18HQJ/Ph1RXFGFTX8vbjNYpveSlwm1n9AwJySY=   # you
 recipient OSLO-PUB-1:zyzEW4hwVZdjajit/OwLB+o2647dl8YfoWY+mdCS+QM=   # the build server
-refuse OSLO2                                 # written by `rotate`: no file from before is read
 
 [team]
 directory /home/you/src/team/secrets
@@ -405,7 +377,7 @@ oslo secret get stripe
    │                                   no control character — refused, not sanitised
    ├─ read secrets/stripe.sealed      never through a link, only a regular file, at most 16 MiB
    ├─ not there, or a buried stamp? ─► no such secret
-   ├─ OSLO2, and `refuse OSLO2`? ─► refused     before any key is touched
+   ├─ not OSLO3? ─► refused                    before any key is touched
    ├─ file keys, in the order written
    │     └─ none opened it? ─► program keys    only then is anything run
    ├─ a stanza opens under user/stripe          the name and store are its context
@@ -667,9 +639,9 @@ included:
 
 * `get`, `set` and `forget` refuse a name that was not granted;
 * `list` answers only the granted names that are there;
-* `seal` and `unseal` are refused outright. `unseal` opens no `OSLO3` file of a store, which is
-  bound to its store and its name, but it does open an `OSLO2` file sealed to the store's key,
-  whatever its name. `mine():seal` and `mine():unseal` stay available, on the plugin's own store.
+* `seal` and `unseal` are refused outright. `unseal` opens no stored file, which is bound to its
+  store and its name, but it does open whatever your config sealed with that store's key.
+  `mine():seal` and `mine():unseal` stay available, on the plugin's own store.
 
 A handle made during the load keeps that filter for as long as it lives, even when it is stashed in
 a global and used later.
@@ -685,9 +657,8 @@ do.** The rule above is attribution while a plugin loads, not a sandbox.
   [declines to sandbox plugins by name](plugins.md#trust);
 * a plugin can defer any call into a hook, a timer or a completion callback, as above;
 * with `$OSLO_SECRET_IDENTITY` set, every store — a plugin's included — opens with that one key
-  file, so a plugin can read an `OSLO2` file of yours with `oslo.fs.read` and open it with
-  `mine():unseal`, until `rotate` rewrites it. An `OSLO3` file does not open that way: it is bound
-  to its own store and name;
+  file, so `mine():unseal` opens what your config sealed with `oslo.secret.seal`. A stored file
+  does not open that way: it is bound to its own store and name;
 * a plugin can `oslo.secret.define` a store's storage, and so decide what `oslo.secret.open` of
   that name answers in this shell.
 
@@ -824,8 +795,8 @@ An earlier version of `crypt` was one symmetric key at 36 KB and 10 packages. It
 and could not let two machines read one store without copying a private key between them, which is
 most of what a secrets store is for.
 
-`OSLO3` — the writer's exchange, the AAD, the `OSLO2` reader beside it, the low-order checks, the
-`zeroize` features and the dumpable guard — measured **+16,384 bytes** on the static musl release
+`OSLO3` — the writer's exchange, the AAD, the low-order checks, the `zeroize` features and the
+dumpable guard — measured at most **+16,384 bytes** on the static musl release
 binary (5,949,152 to 5,965,536), and one package, `zeroize`, which the crypto crates bring anyway
 once their own `zeroize` feature is on.
 
@@ -873,8 +844,6 @@ deleted.
 - **A writer on the list is trusted completely.** Every recipient can write, and one that wanted to
   could give two recipients two different values in one file, since the file key is not committed
   to. Listing a key means trusting what it writes.
-- **`OSLO2` files present before the first `rotate` were trusted as they were.** `rotate` names them;
-  it cannot tell which, if any, were forged.
 - **A value is not hidden from the process that asked for it.** If you export it, every child gets
   it. `run` is the narrower door, and it is still an environment.
 - **No `git`-aware anything.** The repository check is one warning about where the *key* is.
@@ -918,13 +887,11 @@ file outright.
 
 `oslo secret rm` is a tombstone: the sealed body is dropped and the name stays with its stamp buried,
 so the removal travels rather than being undone by the other machine on the next sync. `rm` succeeds
-only once that tombstone is on disk. A file written before there were headers still opens, and
-counts as never having been synced.
+only once that tombstone is on disk.
 
-**A damaged header is refused, not guessed at.** It must have its three fields, a state of `live` or
-`dead`, 32 hex characters, and a revision no higher than 2^53. A revision near `u64::MAX` would
-otherwise pin a name for good — nothing could ever be written over it, and `rm` used to report
-success while changing nothing. So `get`, `set` and `rm` on such a file fail and name it, and a sync
+**A missing or damaged header is refused, not guessed at.** It must be there, with its three fields,
+a state of `live` or `dead`, 32 hex characters, and a revision no higher than 2^53. A revision near
+`u64::MAX` would otherwise pin a name for good, since nothing could ever be written over it. So `get`, `set` and `rm` on such a file fail and name it, and a sync
 reads every file on both sides before writing any, so one damaged header stops the merge with
 nothing changed. A write that would take a revision past the bound is refused the same way.
 
@@ -943,7 +910,6 @@ tar.
 | `crates/oslo-base/src/secrets/place.rs` | where the store is, where the key is, and why those differ |
 | `crates/oslo-base/src/secrets/sync.rs` | the file header, and merging two stores without a key |
 | `crates/oslo-base/src/secrets/native.rs` | the sealed box: the writer, the wrap, the AAD, the key file, the format |
-| `crates/oslo-base/src/secrets/native/legacy.rs` | reading `OSLO2`, the format before writers were authenticated |
 | `crates/oslo-base/src/secrets/natively.rs` | a store's part: which key writes, which writers it accepts, which refusal it reports |
 | `crates/oslo-base/src/secrets/dumpable.rs` | no core file and no `ptrace` while a key is in memory |
 | `crates/oslo-base/src/secrets/recipient.rs` | who a store is written for, and what a build makes of one |

@@ -194,6 +194,12 @@ pub fn install(host: &dyn Host, registry: &Registry, env: Arc<Mutex<Environment>
         Value::str("builtin"),
         Value::Table(Rc::new(RefCell::new(builtin))),
     );
+    let mut ssh = Table::new();
+    ssh.set(
+        Value::str("secrets"),
+        Value::Table(Rc::new(RefCell::new(Table::new()))),
+    );
+    oslo.set(Value::str("ssh"), Value::Table(Rc::new(RefCell::new(ssh))));
     // `oslo.completion.for_command` is one level deeper for the same reason: the documented
     // spelling `oslo.completion.for_command.nix = …` indexes twice. Without this it died on
     // "attempt to index a nil value" while `oslo.completion.for_command = { … }` worked — the exact

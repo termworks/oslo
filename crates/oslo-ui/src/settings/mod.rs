@@ -16,8 +16,10 @@ pub use editing::{Autopair, Vi};
 mod misc;
 pub use misc::{Misc, Transcript};
 mod nav;
+mod ssh;
 pub use escape::{EscapeAction, InterruptEscape};
 pub use nav::{Icons, Nav, TypeNav};
+pub use ssh::{Ssh, SshSecretRule, SshSecrets};
 
 /// Everything configurable that is not a colour.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -71,6 +73,8 @@ pub struct Settings {
     pub macros: Macros,
     /// `oslo.table`: how a structured pipeline's rows are **drawn**.
     pub table: Table,
+    /// `oslo.ssh`: SSH secret-forwarding rules.
+    pub ssh: Ssh,
 }
 
 /// `oslo.table` — the face of a row table that a person reads.

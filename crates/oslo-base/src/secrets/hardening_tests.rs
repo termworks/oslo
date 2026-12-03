@@ -15,7 +15,6 @@ fn store_with(at: &Path, keys: Vec<KeySource>, crypto: Crypto) -> Store {
         recipients: Vec::new(),
         crypto,
         timeout: child::DEFAULT_TIMEOUT,
-        reads_oslo2: true,
     }
 }
 

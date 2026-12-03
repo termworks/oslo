@@ -102,14 +102,16 @@ fn the_header_carries_the_fields_and_the_body_carries_itself() {
     assert_eq!(back.created, mine.created);
 }
 
-/// A record from before there were fields is a bare body. Read as one rather than migrated.
+/// Only a format `2` record is a record.
 #[test]
-fn a_record_with_no_header_is_a_body_and_nothing_else() {
-    let plain = decode(Kind::Alias, "gs", "git status --short");
-    assert_eq!(plain.body, "git status --short");
-    assert!(plain.active, "on, because off has to be said");
-    assert_eq!(plain.created, 0);
-    assert!(plain.tags.is_empty());
+fn a_record_that_is_not_format_two_is_not_read() {
+    assert_eq!(decode(Kind::Alias, "gs", "git status --short"), None);
+    assert_eq!(
+        decode(Kind::Alias, "gs", "1 1754870400 on git\ngit status"),
+        None
+    );
+    let written = encode(&Entry::new(Kind::Alias, "gs", "git status"));
+    assert!(decode(Kind::Alias, "gs", &written).is_some());
 }
 
 /// **Editing a macro does not make it new.** The manager's first column would otherwise say a

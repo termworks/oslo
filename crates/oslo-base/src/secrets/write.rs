@@ -70,13 +70,8 @@ impl Store {
     /// Every value is opened before any is written, so a file no key opens stops the rotation with
     /// nothing changed. A file written by somebody else between the two is left as they wrote it,
     /// and is not counted: it was sealed to the same list.
-    ///
-    /// Every file is written in the current format, so a store with the built-in crypto refuses
-    /// `OSLO2` once this has finished, and names the `OSLO2` files it rewrote.
     pub fn rotate(&self) -> Result<usize, String> {
         let names = self.names();
-        #[cfg(feature = "crypt")]
-        let upgrading = self.oslo2_names(&names);
         let mut values = Vec::new();
         for name in names {
             let path = self.path(&name)?;
@@ -92,10 +87,6 @@ impl Store {
             if self.put(&path, sealed, Some(&stamp))? {
                 moved += 1;
             }
-        }
-        #[cfg(feature = "crypt")]
-        if self.crypto == super::Crypto::Native {
-            self.upgraded(&upgrading)?;
         }
         Ok(moved)
     }

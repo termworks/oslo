@@ -67,9 +67,9 @@ impl Model {
 
     /// Learn one recorded command.
     ///
-    /// Returns whether it was taken. A line with no session — written before sessions were
-    /// recorded — is skipped rather than filed under a shared stream 0, which would teach the
-    /// model transitions between unrelated shells.
+    /// Returns whether it was taken. A line with no session — synced from another database — is
+    /// skipped rather than filed under a shared stream 0, which would teach the model transitions
+    /// between unrelated shells.
     ///
     /// **Everything in here succeeded**, which is `succeeded`'s job rather than this one's; see
     /// that note for the measurement behind it. It is the reason no outcome feature is attached:

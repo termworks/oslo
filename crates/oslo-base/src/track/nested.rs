@@ -165,16 +165,10 @@ fn inside(here: Option<&str>) -> bool {
     if std::env::var(TERMINAL).ok().as_deref() != here {
         return false;
     }
-    match std::env::var(OWNER)
+    std::env::var(OWNER)
         .ok()
         .and_then(|pid| pid.trim().parse().ok())
-    {
-        Some(pid) => ancestor(pid),
-        // No owner named at all: an older oslo published the count, or something else did. The
-        // terminal has already agreed, and refusing here would make the count useless during an
-        // upgrade — the shell above is on this screen, which is what was asked.
-        None => true,
-    }
+        .is_some_and(ancestor)
 }
 
 /// Whether `pid` is a process this one descends from.

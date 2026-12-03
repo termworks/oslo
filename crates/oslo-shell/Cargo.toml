@@ -41,6 +41,7 @@ universal = []
 # variables, its shell-local state and its functions. Independent of `direnv`: the two meet only
 # where a directory file asks for a dev shell, and that overlap needs both.
 nix = []
+secrets = ["oslo-base/secrets"]
 
 [dependencies]
 oslo-base = { path = "../oslo-base" }
@@ -58,7 +59,7 @@ oslo-ui = { path = "../oslo-ui" }
 # Nearly everything the executor does: fork, exec, wait, signals, terminal control, `ulimit`'s
 # limits and `times`'s getrusage.
 nix = { version = "0.29", features = [
-    "process", "signal", "term", "fs", "user", "resource", "hostname", "poll",
+    "process", "signal", "term", "fs", "user", "resource", "hostname", "poll", "net",
     # `dir` is `fdopendir`: `rm -r` reads each level through the descriptor it already holds
     # rather than by path, which is what stops a symlink swapped in mid-walk from redirecting it.
     "dir",

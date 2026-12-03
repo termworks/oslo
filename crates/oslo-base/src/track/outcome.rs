@@ -133,7 +133,7 @@ pub(super) fn decode(key: &[u8], value: &[u8]) -> Option<Outcome> {
         code => Some(code as i32),
     };
     let duration_ms = fields.signed()?;
-    let dir_id = fields.int().unwrap_or(0);
+    let dir_id = fields.int()?;
     Some(Outcome {
         segment,
         join,

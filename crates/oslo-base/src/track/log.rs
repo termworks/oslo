@@ -25,13 +25,13 @@ pub const MODE_LUA: &str = "lua";
 pub struct Entry {
     pub line: String,
     pub mode: String,
-    /// Which shell typed it. `0` for a row written before sessions were recorded.
+    /// Which shell typed it. `0` for a row synced from another database.
     ///
     /// **Not the pid.** A small ordinal from [`Tree::Meta`], four bytes rather than the eighteen a
     /// `pid-starttime` string costs on every row, and the only question anything asks of it is
     /// "same shell or not".
     pub session: u32,
-    /// Position within that session, from one. `0` for a row written before this existed.
+    /// Position within that session, from one.
     ///
     /// **Not redundant with the row's id**, which is global and ascending across every session
     /// while this counts within one.
@@ -95,11 +95,6 @@ fn id_of(key: &[u8]) -> Option<u64> {
 }
 
 /// A row: the line as typed, its language, when it was typed, and who by.
-///
-/// **Appended to, never reordered.** `decode` reads the first two fields and treats everything
-/// after them as optional, so a row written by an older oslo reads back with the new fields at
-/// their defaults and a row written by a newer one is still readable here. That is what makes
-/// adding a field a non-event rather than a migration.
 pub(super) fn encode(entry: &Entry, at: u64) -> Vec<u8> {
     Key::with_capacity(entry.line.len() + entry.mode.len() + 28)
         .text(&entry.line)
@@ -121,45 +116,33 @@ pub(super) fn entry_of(value: &[u8]) -> Option<Entry> {
 
 pub(super) fn stored_entry(key: &[u8], value: &[u8]) -> Option<(u64, Entry, u64)> {
     let id = id_of(key)?;
-    let mut fields = Fields::of(value);
-    let line = fields.text()?.into_owned();
-    let mode = fields.text()?.into_owned();
-    let at = fields.int().unwrap_or(0);
-    let session = fields.int().unwrap_or(0) as u32;
-    let seq = fields.int().unwrap_or(0) as u32;
-    let rewritten = fields.int().unwrap_or(0) != 0;
-    Some((
-        id,
-        Entry {
-            line,
-            mode,
-            session,
-            seq,
-            rewritten,
-        },
-        at,
-    ))
+    let (entry, at) = decode_at(value)?;
+    Some((id, entry, at))
 }
 
 /// A row read back, or `None` if it is not one — a truncated value costs one recalled line rather
 /// than the whole history.
 fn decode(value: &[u8]) -> Option<Entry> {
+    decode_at(value).map(|(entry, _)| entry)
+}
+
+/// A row and when it was typed. Every field is required.
+fn decode_at(value: &[u8]) -> Option<(Entry, u64)> {
     let mut fields = Fields::of(value);
     let line = fields.text()?.into_owned();
     let mode = fields.text()?.into_owned();
-    // Optional from here: a row from before these fields existed simply has none of them, and
-    // reads back as a session-less line rather than as a corrupt one.
-    let _at = fields.int();
-    let session = fields.int().unwrap_or(0) as u32;
-    let seq = fields.int().unwrap_or(0) as u32;
-    let rewritten = fields.int().unwrap_or(0) != 0;
-    Some(Entry {
+    let at = fields.int()?;
+    let session = fields.int()? as u32;
+    let seq = fields.int()? as u32;
+    let rewritten = fields.int()? != 0;
+    let entry = Entry {
         line,
         mode,
         session,
         seq,
         rewritten,
-    })
+    };
+    Some((entry, at))
 }
 
 /// Seconds since the epoch, or zero on a clock that is before it.

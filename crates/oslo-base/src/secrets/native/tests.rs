@@ -316,55 +316,40 @@ fn a_low_order_point_is_never_a_recipient() {
 #[test]
 fn a_stanza_with_a_low_order_ephemeral_is_skipped() {
     let (public, secret) = keypair();
+    let (author, writer) = keypair();
+    let writer = StaticSecret::from(*writer);
+    let context = HERE.bytes();
     for point in low_order_points() {
-        let mut salt = [0u8; KEY * 2];
-        salt[..KEY].copy_from_slice(&point);
-        salt[KEY..].copy_from_slice(&public);
-        let mut key = [0u8; KEY];
-        hkdf::Hkdf::<sha2::Sha256>::new(Some(&salt), &[0u8; KEY])
-            .expand(b"oslo secret v2 wrap", &mut key)
-            .expect("expand");
+        let es = writer.diffie_hellman(&PublicKey::from(point));
+        let ss = writer.diffie_hellman(&PublicKey::from(public));
+        let key = wrapping_key(&es, &ss, &point, &public, &author);
+        let start = [MAGIC, &[CURRENT], &author, &[1]].concat();
         let file_key = [4u8; KEY];
         let wrapped = cipher(&key)
-            .encrypt(&XNonce::from([0u8; NONCE]), &file_key[..])
+            .encrypt(
+                &XNonce::from([0u8; NONCE]),
+                Payload {
+                    msg: &file_key,
+                    aad: &wrap_aad(&start, std::iter::once(&point[..]), &context),
+                },
+            )
             .expect("wrap");
+        let header = [&start[..], &point, &wrapped].concat();
         let body = cipher(&file_key)
-            .encrypt(&XNonce::from([1u8; NONCE]), b"forged".as_slice())
+            .encrypt(
+                &XNonce::from([1u8; NONCE]),
+                Payload {
+                    msg: b"forged",
+                    aad: &[&header[..], &context].concat(),
+                },
+            )
             .expect("body");
-        let file = [
-            b"OSLO2".as_slice(),
-            &[1],
-            &point,
-            &wrapped,
-            &[1u8; NONCE],
-            &body,
-        ]
-        .concat();
-        assert_eq!(unseal(&secret, &[], &HERE, &file), Err(Refused::NotOurs));
+        let file = [&header[..], &[1u8; NONCE], &body].concat();
+        assert_eq!(
+            unseal(&secret, &[author], &HERE, &file),
+            Err(Refused::NotOurs)
+        );
     }
-}
-
-/// `OSLO2` still opens, and says it is `OSLO2`, so a store can read what it already has.
-#[test]
-fn an_oslo2_file_is_still_read() {
-    let (public, secret) = keypair();
-    let old = legacy::seal(&public, b"from before");
-    let parsed = parse(&old).expect("parse");
-    assert!(parsed.legacy());
-    assert_eq!(
-        *open(&secret, &[], &HERE, &parsed).expect("open"),
-        b"from before"
-    );
-    let (_, stranger) = keypair();
-    assert_eq!(unseal(&stranger, &[], &HERE, &old), Err(Refused::NotOurs));
-    let mut bent = old.clone();
-    *bent.last_mut().expect("a byte") ^= 1;
-    assert_eq!(unseal(&secret, &[], &HERE, &bent), Err(Refused::Tampered));
-    assert!(
-        !parse(&seal(&secret, &[public], &HERE, b"v").expect("seal"))
-            .expect("parse")
-            .legacy()
-    );
 }
 
 /// Every refusal names what went wrong without repeating the value or a secret.

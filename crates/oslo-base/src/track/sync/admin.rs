@@ -45,7 +45,7 @@ impl Track {
             return Err("history database is read-only".to_string());
         }
         let mut deleted = 0;
-        for chunk in ids.chunks(MIGRATION_BATCH) {
+        for chunk in ids.chunks(BATCH) {
             deleted += self.store.write_checked(|writer| {
                 let mut changed = 0;
                 for id in chunk {
@@ -143,7 +143,7 @@ impl Track {
         if !self.writable {
             return Err("history database is read-only".to_string());
         }
-        for chunk in winners.chunks(MIGRATION_BATCH) {
+        for chunk in winners.chunks(BATCH) {
             report.applied += self.store.write_checked(|writer| {
                 let mut applied = 0;
                 for event in chunk {
@@ -398,7 +398,7 @@ pub(super) fn write_winners(
     winners: &BTreeMap<EventId, HistoryEvent>,
 ) -> Result<(), String> {
     let all: Vec<&HistoryEvent> = winners.values().collect();
-    for chunk in all.chunks(MIGRATION_BATCH) {
+    for chunk in all.chunks(BATCH) {
         store.write_checked(|writer| {
             for event in chunk {
                 let winner = event_of(writer, event.id)
@@ -419,7 +419,7 @@ fn apply_winners(
 ) -> Result<usize, String> {
     let all: Vec<&HistoryEvent> = winners.values().collect();
     let mut applied = 0;
-    for chunk in all.chunks(MIGRATION_BATCH) {
+    for chunk in all.chunks(BATCH) {
         applied += store.write_checked(|writer| {
             let mut changed = 0;
             for event in chunk {

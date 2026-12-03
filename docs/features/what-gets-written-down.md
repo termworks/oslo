@@ -52,8 +52,8 @@ state — still running, the shell died, the line never reached execution — no
 
 The fields are framed rather than separated, so `for f in *.rs; do … done` comes back as the one
 entry it was typed as, newlines and all, and a NUL in a line survives too — `$HISTFILE` can hold
-neither. The row is **appended to, never reordered**, so a value written by an older oslo reads back
-with the new fields at their defaults. The key is `u64::MAX - id`: the newest line is the first row.
+neither. Every field is required: a row missing one is not read. The key is `u64::MAX - id`: the
+newest line is the first row.
 
 ### One row per link, including the links that never ran
 

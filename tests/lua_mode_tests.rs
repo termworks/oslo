@@ -298,9 +298,9 @@ fn a_lua_line_is_not_rewritten_by_history_expansion() {
 }
 
 #[test]
-fn a_precmd_hook_sees_each_command_as_typed() {
+fn a_pre_cmd_hook_sees_each_command_as_typed() {
     let out = typed_with_config(
-        "oslo.on.precmd(function(c) print('PRE ' .. c.text .. ' in ' .. c.cwd) end)\n",
+        "oslo.on.pre_cmd(function(c) print('PRE ' .. c.text .. ' in ' .. c.cwd) end)\n",
         "echo hi\n",
         &[],
     );
@@ -312,9 +312,9 @@ fn a_precmd_hook_sees_each_command_as_typed() {
 /// The status, and the rest of what a hook needs to report a command: how long it took, where it
 /// ended, and whether it worked. The status alone was all this used to be handed.
 #[test]
-fn a_postcmd_hook_is_handed_the_status() {
+fn a_post_cmd_hook_is_handed_the_status() {
     let out = typed_with_config(
-        "oslo.on.postcmd(function(c) print('POST ' .. c.text .. ' ' .. c.status \
+        "oslo.on.post_cmd(function(c) print('POST ' .. c.text .. ' ' .. c.status \
          .. ' ' .. tostring(c.ok) .. ' ' .. type(c.duration_ms)) end)\n",
         "false\n",
         &[],
@@ -325,9 +325,9 @@ fn a_postcmd_hook_is_handed_the_status() {
 /// **A command that failed still fires the hook.** It used to fire only on success, which left the
 /// hook silent for exactly the commands one is usually installed to notice.
 #[test]
-fn a_postcmd_hook_fires_for_a_command_that_failed() {
+fn a_post_cmd_hook_fires_for_a_command_that_failed() {
     let out = typed_with_config(
-        "oslo.on.postcmd(function(c) print('POST ' .. c.status) end)\n",
+        "oslo.on.post_cmd(function(c) print('POST ' .. c.status) end)\n",
         "no-such-command-anywhere\n",
         &[],
     );
@@ -337,7 +337,7 @@ fn a_postcmd_hook_fires_for_a_command_that_failed() {
 #[test]
 fn a_cd_hook_fires_only_when_the_directory_changed() {
     let out = typed_with_config(
-        "oslo.on.cd(function(d) print('CD ' .. d.to .. ' from ' .. d.from) end)\n",
+        "oslo.on.post_change_dir(function(d) print('CD ' .. d.to .. ' from ' .. d.from) end)\n",
         "echo not a cd\ncd /tmp\n",
         &[],
     );
@@ -352,7 +352,7 @@ fn a_hook_handle_removes_the_handler_it_stands_for() {
     // The handle is kept as a global by the config, so a later Lua line can reach it. Removing it
     // happens from a Lua prompt, which is where Lua now lives.
     let out = typed_with_config(
-        "h = oslo.on.precmd(function(c) print('PRE ' .. c.text) end)\n",
+        "h = oslo.on.pre_cmd(function(c) print('PRE ' .. c.text) end)\n",
         "echo one\n",
         &[],
     );
@@ -361,7 +361,7 @@ fn a_hook_handle_removes_the_handler_it_stands_for() {
     // The hook fires for the removal line too — it runs *before* the command, and the command is
     // the removal. What has to stop is everything after it.
     let removed = typed_with_config(
-        "h = oslo.on.precmd(function(c) print('PRE ' .. c.text) end)\n",
+        "h = oslo.on.pre_cmd(function(c) print('PRE ' .. c.text) end)\n",
         "h:remove()\nprint('after')\n",
         &[("OSLO_DEFAULT_MODE", "lua")],
     );
@@ -376,8 +376,8 @@ fn a_hook_handle_removes_the_handler_it_stands_for() {
 #[test]
 fn a_failing_hook_is_reported_and_the_rest_still_run() {
     let out = typed_with_config(
-        "oslo.on.precmd(function() error('broken') end)\n\
-         oslo.on.precmd(function() print('SECOND') end)\n",
+        "oslo.on.pre_cmd(function() error('broken') end)\n\
+         oslo.on.pre_cmd(function() print('SECOND') end)\n",
         "echo ran\n",
         &[],
     );

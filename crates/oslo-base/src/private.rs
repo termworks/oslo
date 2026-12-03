@@ -54,19 +54,6 @@ pub fn directory(path: &Path) -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// The same, and `path` itself tightened to `0700` when it is a real directory that is looser.
-///
-/// A symbolic link to a directory is somebody's choice, so it is followed and left alone.
-pub fn own_directory(path: &Path) -> Result<(), String> {
-    directory(path)?;
-    let seen = std::fs::symlink_metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    if seen.is_dir() && seen.permissions().mode() & 0o077 != 0 {
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(DIRECTORY_MODE))
-            .map_err(|e| format!("{}: {e}", path.display()))?;
-    }
-    Ok(())
-}
-
 /// Whether anybody but its owner may list or enter the directory at `path`.
 pub fn loose(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|seen| seen.permissions().mode() & 0o077 != 0)
