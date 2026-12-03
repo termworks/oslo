@@ -63,8 +63,9 @@ pub use outcome::Outcome;
 pub use prune::PrunePreview;
 pub use redact::head_of;
 pub use sync::{
-    EventId, HistoryCompletion, HistoryEvent, HistoryFilter, HistoryMatch, HistorySegment,
-    HistoryStatus, ImportReport, SyncReport, status_file, sync_files, verify_file,
+    CompactReport, DEFAULT_TOMBSTONE_MAX_AGE_SECS, EventId, HistoryCompletion, HistoryEvent,
+    HistoryFilter, HistoryMatch, HistorySegment, HistoryStatus, ImportReport, SyncReport,
+    compact_file, status_file, sync_files, verify_file,
 };
 
 use std::path::PathBuf;

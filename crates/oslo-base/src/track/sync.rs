@@ -13,6 +13,7 @@ const EVENT_FORMAT: u64 = 1;
 const PROJECTION_FORMAT: u64 = 1;
 const NEVER: i64 = i64::MIN;
 const BATCH: usize = 256;
+const DELETE_BATCH: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct EventId(pub [u8; 32]);
@@ -480,9 +481,11 @@ fn put_projection(writer: &Writer<'_, '_>, id: EventId, projection: &Projection)
 }
 
 mod admin;
+mod compact;
 mod projection;
 
 pub use admin::{status_file, sync_files, verify_file};
+pub use compact::{CompactReport, DEFAULT_TOMBSTONE_MAX_AGE_SECS, compact_file};
 pub(in crate::track) use projection::{
     append_local, complete_local, hide_local, rewrite_local, tombstone_local,
 };

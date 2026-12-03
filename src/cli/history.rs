@@ -2,8 +2,9 @@ pub mod help;
 
 use crate::cli::help::Paint;
 use oslo::track::{
-    EventId, HistoryCompletion, HistoryEvent, HistoryFilter, HistoryMatch, HistorySegment,
-    HistoryStatus, Track, status_file, sync_files, verify_file,
+    DEFAULT_TOMBSTONE_MAX_AGE_SECS, EventId, HistoryCompletion, HistoryEvent, HistoryFilter,
+    HistoryMatch, HistorySegment, HistoryStatus, Track, compact_file, status_file, sync_files,
+    verify_file,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -61,6 +62,7 @@ fn execute(args: &[String]) -> Result<(), String> {
         "delete" => delete_command(rest),
         "clear" => clear_command(rest),
         "prune" => prune_command(rest),
+        "compact" => compact_command(rest),
         "export" => export_command(rest),
         "import" => import_command(rest),
         "backup" => backup_command(rest),
@@ -329,7 +331,8 @@ mod admin;
 mod interchange;
 
 use admin::{
-    clear_command, delete_command, prune_command, stats_command, sync_command, verify_command,
+    clear_command, compact_command, delete_command, prune_command, stats_command, sync_command,
+    verify_command,
 };
 use interchange::{backup_command, export_command, hex, import_command};
 #[cfg(test)]
@@ -570,6 +573,26 @@ mod tests {
             backup_command(&["--unknown".to_string()])
                 .expect_err("backup error")
                 .starts_with("usage:")
+        );
+        assert!(
+            compact_command(&["--unknown".to_string()])
+                .expect_err("compact unknown flag")
+                .starts_with("usage:")
+        );
+        assert!(
+            compact_command(&[])
+                .expect_err("compact requires --yes")
+                .starts_with("usage:")
+        );
+        assert!(
+            compact_command(&[
+                "--all-tombstones".to_string(),
+                "--older-than".to_string(),
+                "7d".to_string(),
+                "--yes".to_string(),
+            ])
+            .expect_err("compact conflicting flags")
+            .starts_with("usage:")
         );
     }
 }
