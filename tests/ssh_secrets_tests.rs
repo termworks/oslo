@@ -7,10 +7,13 @@ use oslo::secrets::{Store, remote};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
+static ENV_LOCK: Mutex<()> = Mutex::new(());
+
 /// End-to-end test: host agent serves an encrypted store over Unix socket,
 /// remote client reads via `OSLO_SECRET_SOCK` through CLI and `Store`.
 #[test]
 fn agent_serves_scoped_secrets_and_cli_reads_transparently() {
+    let _env_lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let host_dir = tempfile::tempdir().unwrap();
     let host_data = host_dir.path().join("data");
     let host_state = host_dir.path().join("state");
@@ -186,4 +189,72 @@ fn feature_toggle_controls_ssh_builtin() {
     oslo::feature::set(oslo::feature::at::SSH, true);
     assert!(env.is_builtin("ssh"));
     oslo::feature::reset();
+}
+
+/// Enabling `oslo.ssh.secrets` without filters emits a diagnostic instead of failing open.
+#[test]
+fn lua_config_warns_when_ssh_secrets_enabled_without_filters() {
+    let env = Arc::new(Mutex::new(Environment::new()));
+    let lua = LuaEngine::new().unwrap();
+    lua.setup_bindings(env).unwrap();
+    lua.eval_script("oslo.ssh.secrets = true").unwrap();
+    let (settings, problems) = lua.read_settings();
+    assert!(settings.ssh.secrets.enabled);
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains("no hosts, ifaces, or rules")),
+        "expected filter diagnostic, got {problems:?}"
+    );
+}
+
+/// Host-side decryption failures surface as `RemoteError::Failed`, not `NotFound`.
+#[test]
+fn agent_propagates_host_decrypt_errors_instead_of_not_found() {
+    let _env_lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let host_dir = tempfile::tempdir().unwrap();
+    let host_data = host_dir.path().join("data");
+    let host_state = host_dir.path().join("state");
+    let store_dir = host_data.join("oslo/secrets");
+    std::fs::create_dir_all(&store_dir).unwrap();
+    std::fs::create_dir_all(&host_state).unwrap();
+    std::fs::write(
+        store_dir.join("broken.sealed"),
+        "OSLO-SYNC-1 1 0 00000000000000000000000000000000\ncorrupt-ciphertext\n",
+    )
+    .unwrap();
+
+    let prev_data = std::env::var_os("XDG_DATA_HOME");
+    let prev_state = std::env::var_os("XDG_STATE_HOME");
+    unsafe {
+        std::env::set_var("XDG_DATA_HOME", &host_data);
+        std::env::set_var("XDG_STATE_HOME", &host_state);
+    }
+
+    let sock_dir = tempfile::tempdir().unwrap();
+    let sock_path = sock_dir.path().join("err.sock");
+    let agent = AgentGuard::start_at(sock_path, Policy::default()).unwrap();
+
+    let err = remote::get_at(agent.path(), "user", "broken").unwrap_err();
+    assert!(
+        matches!(err, remote::RemoteError::Failed(_)),
+        "expected RemoteError::Failed, got {err:?}"
+    );
+    let missing = remote::get_at(agent.path(), "user", "nonexistent").unwrap_err();
+    assert!(
+        matches!(missing, remote::RemoteError::NotFound),
+        "expected RemoteError::NotFound, got {missing:?}"
+    );
+
+    drop(agent);
+    unsafe {
+        match prev_data {
+            Some(v) => std::env::set_var("XDG_DATA_HOME", v),
+            None => std::env::remove_var("XDG_DATA_HOME"),
+        }
+        match prev_state {
+            Some(v) => std::env::set_var("XDG_STATE_HOME", v),
+            None => std::env::remove_var("XDG_STATE_HOME"),
+        }
+    }
 }

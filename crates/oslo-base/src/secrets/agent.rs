@@ -217,14 +217,15 @@ fn dispatch(req: &[u8], policy: &Policy) -> Zeroizing<Vec<u8>> {
                 Ok(s) => s,
                 Err(msg) => return err_reply(STATUS_ERROR, &msg),
             };
-            match store.get(name) {
-                Ok(value) => {
+            match store.get_local(name) {
+                Ok(Some(value)) => {
                     let mut out = Zeroizing::new(Vec::with_capacity(1 + value.len()));
                     out.push(STATUS_OK);
                     out.extend_from_slice(&value);
                     out
                 }
-                Err(_) => err_reply(STATUS_NOT_FOUND, "not found"),
+                Ok(None) => err_reply(STATUS_NOT_FOUND, "not found"),
+                Err(msg) => err_reply(STATUS_ERROR, &msg),
             }
         }
         _ => err_reply(STATUS_ERROR, "unknown operation"),

@@ -222,25 +222,33 @@ impl Store {
         self.put(&path, sealed, None).map(|_| ())
     }
 
-    /// The value kept under `name`, wiped when it is dropped.
-    pub fn get(&self, name: &str) -> Result<Zeroizing<Vec<u8>>, String> {
+    /// Read one local secret value without consulting any forwarded host socket.
+    pub fn get_local(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
         if let Some(why) = self.unreachable_here() {
             return Err(why);
         }
         let path = self.path(name)?;
-        // A tombstone is a name that is gone, and reads like one rather than like a file full of
-        // nothing; so does a file that is not there at all.
         match sync::read_kept(&path)? {
-            Some(kept) if !kept.stamp.deleted => self.opened(name, &kept.sealed),
-            _ => {
-                if !self.name.starts_with(PLUGIN)
-                    && let Ok(value) = remote::get(&self.name, name)
-                {
-                    return Ok(value);
+            Some(kept) if !kept.stamp.deleted => self.opened(name, &kept.sealed).map(Some),
+            _ => Ok(None),
+        }
+    }
+
+    /// The value kept under `name`, wiped when it is dropped.
+    pub fn get(&self, name: &str) -> Result<Zeroizing<Vec<u8>>, String> {
+        if let Some(value) = self.get_local(name)? {
+            return Ok(value);
+        }
+        if !self.name.starts_with(PLUGIN) {
+            match remote::get(&self.name, name) {
+                Ok(value) => return Ok(value),
+                Err(remote::RemoteError::Unavailable | remote::RemoteError::NotFound) => {}
+                Err(remote::RemoteError::Failed(msg)) => {
+                    return Err(format!("{}: host secret agent: {msg}", self.name));
                 }
-                Err(self.missing(name))
             }
         }
+        Err(self.missing(name))
     }
 
     /// Every name kept here, sorted. Tombstones are not names anybody has, and nor is a file that is
