@@ -51,41 +51,6 @@ re-raise: `if not ok then error(err, 0) end`.
 
 ---
 
-## The history database only grows
-
-Every command adds a row to the sync event log, and nothing removes one. `oslo history prune`
-bounds the *ranking* table — the rows behind suggestions — and does not touch the log; `oslo
-history clear` marks events deleted rather than removing them, because a deletion has to be a
-tombstone that other machines can see when they sync.
-
-Measured against this build:
-
-```console
-$ oslo history import 40k-lines.txt
-added=40000
-$ oslo history status | grep size
-size    42074112
-$ oslo history clear --yes && oslo history prune --yes
-deleted 40000
-removed-runs    0
-$ oslo history status | grep -E 'size|visible'
-size    42074112
-visible 0
-```
-
-About a kilobyte per command, and a database holding nothing visible still costs what it did
-before. `oslo history backup` copies rather than compacts, so it does not reclaim anything either.
-
-**What to do about it today**: `oslo history export` the events you want, delete the file, and
-`oslo history import` them into a fresh one. Nothing else shrinks it.
-
-Retiring the log automatically needs two decisions this build has not made — how long a tombstone
-must be kept before dropping it is safe (drop one too early and syncing with a machine that has
-been away longer brings the deleted line *back*), and a way to compact the file, which the storage
-layer has no operation for.
-
----
-
 ## A `SIGSEGV` or `SIGBUS` *sent* to oslo does not kill it
 
 Every other signal behaves: `SIGKILL` answers 137, `SIGABRT` 134, `SIGILL` 132, `SIGFPE` 136, and a
@@ -131,6 +96,7 @@ exit status of a signal nobody sends on purpose.
 | `coproc` refused as a syntax error | `coproc cmd` and `coproc NAME { …; }` run, with `NAME[0]`, `NAME[1]` and `NAME_PID` set and cleared when the job ends |
 | `select` refused as a syntax error | the menu loop runs as bash's does: `PS3`, `REPLY`, the column layout on stderr, and status 1 at end of input |
 | Associative arrays — `declare -A` refused | `declare -A`, `typeset -A` and `local -A` build a map whose subscripts are strings, and `${!m[@]}` lists the keys in the order bash itself does |
+| The history database only grows | `oslo history compact --yes` rewrites the database into a fresh file, reclaiming free pages and retiring tombstones past `--older-than` (default `30d`, or `--all-tombstones`) |
 
 The associative arrays are worth a word on order, because a script that prints a map without
 sorting it sees whatever order the shell walks it in, and that order is not written down anywhere
