@@ -15,6 +15,8 @@ mod handover;
 /// Refusing a named column the stream cannot have, at plan time.
 mod refusal;
 mod stream;
+/// Virtual redirection targets on the last stage of a structured pipeline.
+mod vsink;
 use capture::{Upstream, capture, read_standard_input, too_large};
 use handover::{Printed, byte_suffix_at, hand_over, runnable_here};
 pub(super) use refusal::refuse_redirected_middle;
@@ -66,35 +68,38 @@ fn redirects_stdout(redirection: &oslo_base::ast::types::Redirection) -> bool {
 
 /// Every stage that is not a simple command naming a registered tool is reported as plain bytes,
 /// which is what keeps compound commands, functions and externals on the path they always took.
-fn plan_pipeline(env: &Environment, pipeline: &Pipeline) -> Vec<Sink> {
+fn plan_pipeline(env: &mut Environment, pipeline: &Pipeline) -> Vec<Sink> {
     let stages: Vec<Stage> = pipeline
         .commands
         .iter()
-        .map(|command| {
+        .enumerate()
+        .map(|(idx, command)| {
             let Command::Simple(simple) = command else {
-                // A compound command or a function: not in-process in the sense that matters,
-                // because its own stages are pipelines of their own.
                 return Stage::bytes();
             };
             let Some(name) = simple_command_name(env, simple) else {
                 return Stage::bytes();
             };
+            let redirected = simple.redirections.iter().any(redirects_stdout);
             match crate::data::tool::lookup(&name) {
                 Some(tool) => Stage {
                     accepts: tool.accepts,
                     produces: tool.produces,
                     in_process: true,
-                    // A redirection of **stdout** means the user asked for this stage's output at a
-                    // named place, and that outranks anything the planner would prefer.
-                    //
-                    // Only stdout. Any redirection at all used to count, so `2>/dev/null` — which
-                    // cannot touch a single row — forced text on the stage, left no structured edge
-                    // and dropped the whole line onto the byte path, where the verbs are not
-                    // commands: `… | lines | first 2 2>/dev/null | cat` answered
-                    // `lines: command not found`. Adding a stderr redirection to a working pipeline
-                    // must not change what the pipeline *is*.
-                    redirected: simple.redirections.iter().any(redirects_stdout),
+                    redirected,
                 },
+                None if !redirected
+                    && crate::data::parsers::any_registered()
+                    && next_accepts_rows(env, pipeline, idx)
+                    && parser_claims_stage(env, simple) =>
+                {
+                    Stage {
+                        accepts: crate::data::Shape::Bytes,
+                        produces: crate::data::Shape::Rows,
+                        in_process: true,
+                        redirected: false,
+                    }
+                }
                 None => Stage::bytes(),
             }
         })
@@ -117,7 +122,7 @@ fn plan_pipeline(env: &Environment, pipeline: &Pipeline) -> Vec<Sink> {
 /// One call, not two: [`plan`](crate::data::plan) counts the structured edges it hands out, and
 /// planning the same pipeline twice would report twice as many as were actually taken — which
 /// matters because that count is what the POSIX assertion reads.
-pub(super) fn structured_sinks(env: &Environment, pipeline: &Pipeline) -> Option<Vec<Sink>> {
+pub(super) fn structured_sinks(env: &mut Environment, pipeline: &Pipeline) -> Option<Vec<Sink>> {
     // **Asked before anything is built.** Planning allocates a `Vec` of stages, clones every
     // command word, locks the registry once per stage, and issues an `ioctl` to ask whether stdout
     // is a terminal. With nothing registered the answer is `None` for every pipeline, so all of
@@ -139,7 +144,10 @@ pub(super) fn structured_sinks(env: &Environment, pipeline: &Pipeline) -> Option
     // name a config invented has no such counterpart — `oslo.register_tool{name = "stale", …}` then
     // answered `stale: command not found`, and only `stale | length` ran it, which is not a
     // discoverable interface for a feature whose whole point is adding a command.
-    (lone_custom_tool(env, pipeline) || bridge_at_the_tail(env, pipeline)).then_some(sinks)
+    (lone_custom_tool(env, pipeline)
+        || bridge_at_the_tail(env, pipeline)
+        || vsink::tail_targets_virtual_sink(env, pipeline))
+    .then_some(sinks)
 }
 
 /// The last stage is a **bridge**: a tool that takes bytes and gives rows.
@@ -224,8 +232,12 @@ pub(super) fn run(
     if let Some(streamed) = stream::plan(env, pipeline, sinks) {
         return stream::run(env, pipeline, sinks, &streamed, fallback);
     }
+    if stream::emitter::can_stream(env, pipeline, sinks) {
+        return stream::emitter::run(env, pipeline, sinks);
+    }
 
     let mut rows: Option<Vec<crate::data::Record>> = None;
+    let mut default_show: Option<Vec<String>> = None;
     let mut statuses = Vec::with_capacity(pipeline.commands.len());
 
     // **The last stage's redirection, applied around everything this writes.**
@@ -235,11 +247,9 @@ pub(super) fn run(
     // redirected stage when it is the last one, precisely so this is the only redirection that has
     // to be honoured here. The guard restores the descriptor when it drops, however this returns.
     let mut redirected = crate::exec::redirect::RedirectGuard::new();
-    if let Some(Command::Simple(last)) = pipeline.commands.last()
-        && !last.redirections.is_empty()
-    {
-        let redirections = last.redirections.clone();
-        redirected.apply(env, &redirections)?;
+    let (mut virtual_sink, real_redirs) = vsink::split_last_redirections(env, pipeline)?;
+    if !real_redirs.is_empty() {
+        redirected.apply(env, &real_redirs)?;
     }
 
     // **The byte prefix.** `kubectl get pods -o json | from json | where ...` is an external
@@ -300,7 +310,37 @@ pub(super) fn run(
                     if statuses.is_empty() {
                         statuses.push(status);
                     }
-                    bytes = Some(output);
+                    // Decode a claimed external prefix when the next stage expects rows.
+                    if crate::data::parsers::any_registered()
+                        && next_accepts_rows(env, pipeline, at - 1)
+                        && let Some(Command::Simple(last_prefix)) = pipeline.commands.get(at - 1)
+                    {
+                        let argv = expand_words(env, last_prefix)?;
+                        if let Some((label, decoded)) = crate::data::parsers::parse(&argv, &output)
+                        {
+                            match decoded {
+                                Ok(parsed) => {
+                                    let mut derived = crate::data::derive::apply(&label, parsed);
+                                    if argv[0] != label {
+                                        derived = crate::data::derive::apply(&argv[0], derived);
+                                    }
+                                    default_show = crate::data::derive::show_columns(&label)
+                                        .or_else(|| crate::data::derive::show_columns(&argv[0]));
+                                    rows = Some(derived);
+                                    bytes = None;
+                                }
+                                Err(e) => {
+                                    eprintln!("{}{}: {e}", env.origin(), argv[0]);
+                                    env.set_pipeline_status(statuses);
+                                    return Ok(1);
+                                }
+                            }
+                        } else {
+                            bytes = Some(output);
+                        }
+                    } else {
+                        bytes = Some(output);
+                    }
                     at
                 }
                 Err(e) => return Err(e),
@@ -379,8 +419,13 @@ pub(super) fn run(
         // redirections that can reach here are the ones the planner let through: those that leave
         // stdout alone. Applying them is what makes `… | first 2 2>/dev/null | …` actually quiet,
         // rather than merely no longer fatal.
+        let last_stage = i + 1 == pipeline.commands.len();
+        let mut sink_printed = match last_stage && virtual_sink.is_some() && printed.is_none() {
+            true => Printed::start().ok(),
+            false => None,
+        };
         let mut per_stage = crate::exec::redirect::RedirectGuard::new();
-        if i + 1 < pipeline.commands.len()
+        if !last_stage
             && let Command::Simple(simple) = command
             && !simple.redirections.is_empty()
         {
@@ -434,25 +479,35 @@ pub(super) fn run(
             }
             false => {
                 rows = produced;
-                // The bytes belong to the first structured stage only; a second `lines` further
-                // down is reading rows, not the original output all over again.
                 bytes = None;
+                if let Some(cols) = crate::data::derive::show_columns(&name) {
+                    default_show = Some(cols);
+                } else if !crate::data::derive::preserves_show(&name) {
+                    default_show = None;
+                }
             }
         }
 
-        // Everything but the last stage hands its rows on. The last one writes them out, in
-        // whichever of the two renderings its sink asked for.
-        if i + 1 == pipeline.commands.len()
-            && let Some(final_rows) = rows.take()
-        {
-            {
-                let value = crate::data::Val::table(final_rows);
+        if last_stage {
+            if let Some(target) = virtual_sink.take() {
+                let final_rows = rows.take();
+                if let Err(e) = vsink::deliver(&target, final_rows.as_deref(), sink_printed.take())
+                {
+                    eprintln!("{}{e}", env.origin());
+                    if let Some(last_status) = statuses.last_mut() {
+                        *last_status = 1;
+                    }
+                }
+            } else if let Some(final_rows) = rows.take() {
                 let text = match sinks.last() {
-                    Some(Sink::Print) => crate::data::render_display(&value),
-                    // Into a pipe or a file: the plain, complete form. **Never the drawn table** —
-                    // a box-drawing character on another program's stdin is the failure this whole
-                    // design exists to prevent.
-                    _ => crate::data::render_transport(&value),
+                    Some(Sink::Print) => {
+                        let display_rows = match &default_show {
+                            Some(cols) => crate::data::tools::verbs::cols(&final_rows, cols),
+                            None => final_rows,
+                        };
+                        crate::data::render_display(&crate::data::Val::table(display_rows))
+                    }
+                    _ => crate::data::render_transport(&crate::data::Val::table(final_rows)),
                 };
                 if !text.is_empty() {
                     println!("{text}");
@@ -471,6 +526,25 @@ pub(super) fn run(
     // pipeline happens to be structured.
     env.set_pipeline_status(statuses);
     Ok(status)
+}
+
+/// Whether the stage after `idx` is an in-process verb that expects rows.
+fn next_accepts_rows(env: &Environment, pipeline: &Pipeline, idx: usize) -> bool {
+    let Some(Command::Simple(next)) = pipeline.commands.get(idx + 1) else {
+        return false;
+    };
+    simple_command_name(env, next)
+        .and_then(|name| crate::data::tool::lookup(&name))
+        .is_some_and(|tool| tool.accepts == crate::data::Shape::Rows)
+}
+
+/// Whether a registered parser claims `simple`'s words.
+fn parser_claims_stage(env: &mut Environment, simple: &SimpleCommand) -> bool {
+    let words = match refusal::literal_words(simple) {
+        Some(w) => w,
+        None => expand_words(env, simple).unwrap_or_default(),
+    };
+    crate::data::parsers::claims(&words)
 }
 
 /// The words of a simple command, expanded as the byte path would expand them.

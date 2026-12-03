@@ -48,6 +48,12 @@ impl Header {
 /// The first newline that leaves the quotes balanced — not simply the first newline, because the
 /// header itself may quote one.
 fn first_record(text: &str, delimiter: char) -> Option<&str> {
+    if delimiter == '\t' && formats::typed::is_typed_tsv(text) {
+        let mut newlines = text.match_indices('\n').map(|(at, _)| at + 1);
+        let _first = newlines.next()?;
+        let second = newlines.next()?;
+        return Some(&text[..second]);
+    }
     text.match_indices('\n')
         .map(|(at, _)| at + 1)
         .find(|end| formats::is_complete(&text[..*end], delimiter))

@@ -30,6 +30,7 @@
 //! same string `where` takes at a prompt, so one syntax covers both.
 
 use super::util::{failed, int, ok, opt_text, put, text};
+mod derive;
 use oslo_base::value::{LuaError, Table, Value};
 use oslo_shell::data::Record;
 use oslo_shell::data::Val;
@@ -48,6 +49,7 @@ pub fn build() -> Value {
     cells(&mut rows);
     grouping(&mut rows);
     reading(&mut rows);
+    derive::install(&mut rows);
     Value::table(rows)
 }
 

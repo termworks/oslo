@@ -36,13 +36,28 @@ use std::rc::Rc;
 pub type Handler =
     Rc<dyn Fn(&[String], Option<&[Record]>, Option<&str>) -> Result<Vec<Record>, String>>;
 
+/// Callback receiving one streamed row; returns `false` when downstream wants no more rows.
+pub type EmitSink = Rc<RefCell<dyn FnMut(Record) -> bool>>;
+
+/// Streaming Lua tool producer taking `(argv, input, bytes, yield)`.
+pub type EmitHandler =
+    Rc<dyn Fn(&[String], Option<&[Record]>, Option<&str>, EmitSink) -> Result<(), String>>;
+
 thread_local! {
     static TOOLS: RefCell<HashMap<String, Handler>> = RefCell::new(HashMap::new());
+    static EMITTERS: RefCell<HashMap<String, EmitHandler>> = RefCell::new(HashMap::new());
 }
 
 /// Add a tool under `name`, replacing any earlier one of the same name.
 pub fn register(name: &str, handler: Handler) {
+    EMITTERS.with(|slot| slot.borrow_mut().remove(name));
     TOOLS.with(|slot| slot.borrow_mut().insert(name.to_string(), handler));
+}
+
+/// Add a streaming emitter tool under `name`, replacing any earlier one of the same name.
+pub fn register_emitter(name: &str, handler: EmitHandler) {
+    TOOLS.with(|slot| slot.borrow_mut().remove(name));
+    EMITTERS.with(|slot| slot.borrow_mut().insert(name.to_string(), handler));
 }
 
 /// Run the tool called `name`, or `None` if nothing was registered under it.
@@ -52,11 +67,40 @@ pub fn rows_of(
     input: Option<&[Record]>,
     bytes: Option<&str>,
 ) -> Option<Result<Vec<Record>, String>> {
-    let handler = TOOLS.with(|slot| slot.borrow().get(name).cloned())?;
-    Some(handler(argv, input, bytes))
+    if let Some(handler) = TOOLS.with(|slot| slot.borrow().get(name).cloned()) {
+        return Some(handler(argv, input, bytes));
+    }
+    let emitter = EMITTERS.with(|slot| slot.borrow().get(name).cloned())?;
+    let collected: Rc<RefCell<Vec<Record>>> = Rc::new(RefCell::new(Vec::new()));
+    let into = Rc::clone(&collected);
+    let sink: EmitSink = Rc::new(RefCell::new(move |record: Record| {
+        into.borrow_mut().push(record);
+        true
+    }));
+    match emitter(argv, input, bytes, sink) {
+        Ok(()) => Some(Ok(collected.borrow_mut().drain(..).collect())),
+        Err(e) => Some(Err(e)),
+    }
+}
+
+/// Stream rows from an emitter tool into `sink`, or `None` if `name` is not an emitter.
+pub fn emit_of(
+    name: &str,
+    argv: &[String],
+    input: Option<&[Record]>,
+    bytes: Option<&str>,
+    sink: EmitSink,
+) -> Option<Result<(), String>> {
+    let emitter = EMITTERS.with(|slot| slot.borrow().get(name).cloned())?;
+    Some(emitter(argv, input, bytes, sink))
+}
+
+/// Whether `name` was registered with a streaming `emit` producer.
+pub fn has_emitter(name: &str) -> bool {
+    EMITTERS.with(|slot| slot.borrow().contains_key(name))
 }
 
 /// Whether a tool of this name was registered, without running it.
 pub fn registered(name: &str) -> bool {
-    TOOLS.with(|slot| slot.borrow().contains_key(name))
+    TOOLS.with(|slot| slot.borrow().contains_key(name)) || has_emitter(name)
 }

@@ -10,7 +10,7 @@
 //!   or moved to another store does not open. A seal with no name is bound to a fixed label.
 
 use super::native::{self, Context, Plain, Refused, SecretKey};
-use super::{KeySource, Recipient, Store, dumpable, key};
+use super::{KeySource, Recipient, Store, dumpable, hooked, key};
 
 impl Store {
     /// Seal `value` as this store's key, to this store's recipients.
@@ -20,13 +20,16 @@ impl Store {
         value: &[u8],
     ) -> Result<Vec<u8>, String> {
         let _hidden = dumpable::Hidden::new();
-        let writer = self.key_to_write_with()?;
+        let writer = match hooked::active_unlocked_key(&self.name)? {
+            Some(key) => key,
+            None => self.key_to_write_with()?,
+        };
         let recipients = self.encrypt_to(&writer)?;
         native::seal(&writer, &recipients, &self.context(name), value)
     }
 
-    /// Open `ciphertext` with whichever of this store's keys opens it, file keys before program
-    /// keys, and report the most specific refusal when none does.
+    /// Open `ciphertext` with whichever of this store's keys opens it, trying any unlocked hook key
+    /// first, then file keys before program keys.
     pub(super) fn unseal_natively(
         &self,
         name: Option<&str>,
@@ -38,6 +41,18 @@ impl Store {
         let writers = self.writers();
         let context = self.context(name);
         let (mut tried, mut best, mut failed) = (0, Refused::NotOurs, Vec::new());
+        match hooked::active_unlocked_key(&self.name) {
+            Ok(Some(key)) => {
+                tried += 1;
+                match native::open(&key, &writers, &context, &parsed) {
+                    Ok(value) => return Ok(value),
+                    Err(refused) if rank(&refused) > rank(&best) => best = refused,
+                    Err(_) => {}
+                }
+            }
+            Ok(None) => {}
+            Err(e) => failed.push(e),
+        }
         for external in [false, true] {
             for answer in self.keys_of(external) {
                 let Ok(key) = answer.map_err(|e| failed.push(e)) else {

@@ -55,8 +55,6 @@ secrets = ["oslo-base/secrets", "oslo-shell/secrets", "oslo-runtime/secrets"]
 
 crypt = ["secrets", "oslo-base/crypt"]
 
-tpm = ["crypt", "oslo-base/tpm"]
-
 [dependencies]
 argc = { path = "vendor/argc", default-features = false, features = [
     "eval", "eval-bash", "compgen",
@@ -97,7 +95,7 @@ oslo-ui = { path = "crates/oslo-ui" }
 # only one; `scripts/project-meta.sh` reads it the same way, falling back here when `[package]`
 # inherits rather than states it.
 [workspace.package]
-version = "0.8.5"
+version = "0.8.6"
 edition = "2024"
 rust-version = "1.90"
 license = "MIT"

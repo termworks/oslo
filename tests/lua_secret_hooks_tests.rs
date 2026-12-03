@@ -244,3 +244,99 @@ fn a_hook_can_drive_an_external_age_over_a_pipe() {
         "the prompt was swallowed: {err:?}"
     );
 }
+
+#[test]
+fn lua_secret_hooks_lock_unlock_veto_and_always_post_on_error() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let (out, err) = lua(
+        home.path(),
+        "",
+        r#"
+        local log = {}
+        local allow = true
+        oslo.secret.hooks {
+          pre = function(ctx)
+            log[#log + 1] = "pre:" .. ctx.how .. ":" .. ctx.name
+            if not allow then
+              return false, "touch cancelled"
+            end
+          end,
+          post = function(ctx)
+            log[#log + 1] = "post:" .. ctx.how .. ":" .. ctx.name .. ":" .. tostring(ctx.ok)
+          end,
+        }
+
+        assert(oslo.secret.set("tok", "s3cr3t"))
+        assert(oslo.secret.get("tok") == "s3cr3t")
+
+        -- Veto in pre aborts access cleanly and skips post (nothing was unlocked).
+        allow = false
+        local val, why = oslo.secret.get("tok")
+        print("veto=" .. tostring(val) .. ":" .. tostring(why))
+
+        -- Post still runs with ok=false when unsealing fails.
+        allow = true
+        local bad, bad_err = oslo.secret.unseal("bm90LWEtdmFsaWQtY2lwaGVydGV4dA==")
+        print("bad=" .. tostring(bad) .. ":" .. tostring(bad_err ~= nil))
+        print("log=" .. table.concat(log, ","))
+        "#,
+    );
+    assert!(out.contains("veto=nil:touch cancelled"), "{out:?} {err}");
+    assert!(out.contains("bad=nil:true"), "{out:?} {err}");
+    assert!(
+        out.contains(
+            "log=pre:write:tok,post:write:tok:true,pre:read:tok,post:read:tok:true,pre:read:tok,pre:unseal:,post:unseal::false"
+        ),
+        "{out:?} {err}"
+    );
+}
+
+#[test]
+fn lua_secret_hooks_can_supply_in_memory_key_and_unseal_custom_key_files() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let sealed_profile = home.path().join("state/oslo/profiles/default.key");
+    std::fs::create_dir_all(sealed_profile.parent().unwrap()).unwrap();
+    let real_profile =
+        "OSLO-PROFILE-1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n";
+    // Store an opaque custom format (e.g. what tpm-fido2 / llavero / systemd-creds would write).
+    let custom_blob = format!(
+        "CUSTOM-SEALED:{}",
+        real_profile.chars().rev().collect::<String>()
+    );
+    std::fs::write(&sealed_profile, custom_blob).unwrap();
+
+    let (out, err) = lua(
+        home.path(),
+        "",
+        r#"
+        local unsealed_count = 0
+        oslo.secret.hooks {
+          unseal_key = function(raw, path)
+            unsealed_count = unsealed_count + 1
+            local body = raw:match("^CUSTOM%-SEALED:(.+)$")
+            if not body then return nil, "not a custom sealed key" end
+            return body:reverse()
+          end,
+        }
+        assert(oslo.secret.set("api", "from-custom-sealed-profile"))
+        print("from_file=" .. oslo.secret.get("api") .. ",calls=" .. unsealed_count)
+
+        -- Also test supplying an ephemeral key directly from `unlock` without reading any file.
+        local key = "OSLO-KEY-1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+        local locked = 0
+        oslo.secret.hooks {
+          unlock = function(ctx) return { key = key } end,
+          lock = function(ctx) locked = locked + 1 end,
+          unseal_key = false,
+        }
+        local blob = assert(oslo.secret.seal("in-memory-only"))
+        local plain = assert(oslo.secret.unseal(blob))
+        print("mem=" .. plain .. ",locked=" .. locked)
+        "#,
+    );
+    assert!(
+        out.contains("from_file=from-custom-sealed-profile,calls=2"),
+        "{out:?} {err}"
+    );
+    assert!(out.contains("mem=in-memory-only,locked=2"), "{out:?} {err}");
+}

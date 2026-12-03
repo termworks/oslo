@@ -55,6 +55,7 @@ mod messages;
 #[cfg(feature = "nix")]
 mod nix;
 mod optional;
+pub(crate) mod parser;
 mod path;
 mod policy;
 #[cfg(feature = "vista")]
@@ -71,6 +72,7 @@ mod run;
 mod secret;
 pub(crate) mod segment;
 mod shell;
+pub(crate) mod sink;
 pub(crate) mod spawn;
 mod spec;
 mod state;
@@ -115,6 +117,8 @@ pub fn install(host: &dyn Host, registry: &Registry, env: Arc<Mutex<Environment>
     oslo.set_str("path", paths);
     prompt::install(&mut oslo, &mut ui, registry);
     tool::install(&mut oslo);
+    parser::install(&mut oslo);
+    sink::install(&mut oslo);
     // `@` from Lua: the same file the builtin writes, so `@name` has one place to look.
     mark::install(&mut oslo);
     // `oslo.predict.*`, `oslo.repair` and `oslo.last_failed` exist only in a build that has the
@@ -434,6 +438,10 @@ fn filesystem(oslo: &mut Table, system: &mut Table, env: &Arc<Mutex<Environment>
     // oslo.glob(pattern [, opts]) -> { "a", "b", ... }: qualifiers as options, rows with
     // `rows = true`, and an empty table — never the pattern — for no match. See `glob`.
     put(oslo, "glob", |_, args| glob::glob(&args, "oslo.glob"));
+    put(oslo, "register_qualifier", |_, args| {
+        glob::register_qualifier(&args)
+    });
+    put(oslo, "qualifiers", |_, _| glob::qualifiers());
     // oslo.shopt(name [, on]) — the shell's `shopt` options, from a config.
     put(oslo, "shopt", |_, args| glob::shopt(&args));
 }

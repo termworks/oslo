@@ -105,8 +105,14 @@ pub(super) fn refuse_unknown_column(env: &Environment, pipeline: &Pipeline) -> O
             continue;
         };
         if crate::data::tool::lookup(&name).is_none() {
-            // An external in the middle: whatever it prints, nothing here knows its columns.
-            columns = Columns::Unknown;
+            columns = if crate::data::parsers::any_registered()
+                && let Some(words) = literal_words(simple)
+                && let Some(declared) = crate::data::parsers::columns_for(&words)
+            {
+                Columns::Known(declared)
+            } else {
+                Columns::Unknown
+            };
             continue;
         }
         // A word that comes out of an expansion is not known until it runs, so it is not judged.

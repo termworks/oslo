@@ -16,13 +16,19 @@ pub mod columns;
 pub mod complete;
 /// Tools a config registered, consulted by the pipeline.
 pub mod custom;
+/// Derived columns and display column defaults registered via `oslo.rows.derive`.
+pub mod derive;
 /// A cell as Lua sees it — the one converter both the filter and a Lua tool read it through.
 pub mod lua;
+/// External command parsers registered via `oslo.register_parser`.
+pub mod parsers;
 /// Reaching into a row — `metadata.name`, `images.0` — for every verb that takes a column.
 pub mod path;
 pub mod plan;
 /// System facts as rows, expressed as Lua values so both languages read the same table.
 pub mod rows;
+/// Virtual redirection sinks (`/dev/void`, `/dev/rows:VAR`, `/dev/clip`, `oslo.register_sink`).
+pub mod sinks;
 pub mod tool;
 pub mod tools;
 pub mod value;

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.6] - 2026-12-03
+
+### <!-- 0 -->⛰️  Features
+
+- Replace TPM2 with Lua hooks
+- Add custom globs and data v2
+
 ## [0.8.5] - 2026-12-03
 
 ### <!-- 0 -->⛰️  Features

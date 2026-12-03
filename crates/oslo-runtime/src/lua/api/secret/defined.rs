@@ -102,10 +102,12 @@ pub fn handle(store: Store, may: Option<Vec<String>>) -> Value {
         if let Some(refused) = super::refusal(&name, granted.clone()) {
             return Ok(vec![Value::Nil, Value::str(refused)]);
         }
-        // Watched here as well as in `Store`, because a defined store never goes through it — and a
-        // store somebody else supplied is the one an audit hook most wants to see.
-        secrets::hooked::touched(true, &it.name, &name, false);
+        let mut guard = match secrets::hooked::AccessGuard::enter(&it.name, &name, "read") {
+            Ok(g) => g,
+            Err(message) => return Ok(vec![Value::Nil, Value::str(message)]),
+        };
         let Some(sealed) = call(&it.name, "get", vec![Value::str(name.clone())])? else {
+            guard.mark_ok();
             return Ok(vec![Value::Nil]);
         };
         let Some(bytes) = super::unbase64(&sealed) else {
@@ -115,9 +117,11 @@ pub fn handle(store: Store, may: Option<Vec<String>>) -> Value {
             ]);
         };
         let value = it.unseal_named(&name, &bytes);
-        secrets::hooked::touched(false, &it.name, &name, false);
         Ok(match value {
-            Ok(value) => vec![super::handed(&value)],
+            Ok(value) => {
+                guard.mark_ok();
+                vec![super::handed(&value)]
+            }
             Err(message) => vec![Value::Nil, Value::str(message)],
         })
     });
@@ -129,7 +133,10 @@ pub fn handle(store: Store, may: Option<Vec<String>>) -> Value {
         if let Some(refused) = super::refusal(&name, granted.clone()) {
             return Ok(vec![Value::Nil, Value::str(refused)]);
         }
-        secrets::hooked::touched(true, &it.name, &name, true);
+        let mut guard = match secrets::hooked::AccessGuard::enter(&it.name, &name, "write") {
+            Ok(g) => g,
+            Err(message) => return Ok(vec![Value::Nil, Value::str(message)]),
+        };
         let sealed = match it.seal_named(&name, value.as_bytes()) {
             Ok(sealed) => sealed,
             Err(message) => return Ok(vec![Value::Nil, Value::str(message)]),
@@ -139,7 +146,7 @@ pub fn handle(store: Store, may: Option<Vec<String>>) -> Value {
             "set",
             vec![Value::str(name.clone()), Value::str(super::base64(&sealed))],
         )?;
-        secrets::hooked::touched(false, &it.name, &name, true);
+        guard.mark_ok();
         ok(Value::Bool(true))
     });
 

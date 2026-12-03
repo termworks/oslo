@@ -97,6 +97,28 @@ impl Columns {
 /// `argv` is the whole command including its name, as `tools::run_tool` takes it, so operands start
 /// at one.
 pub fn through(name: &str, argv: &[String], input: &Columns) -> Columns {
+    let base = through_base(name, argv, input);
+    if !super::derive::any_registered() {
+        return base;
+    }
+    let extra = super::derive::column_names(name);
+    if extra.is_empty() {
+        return base;
+    }
+    match base {
+        Columns::Known(mut names) => {
+            for col in extra {
+                if !names.iter().any(|existing| existing == &col) {
+                    names.push(col);
+                }
+            }
+            Columns::Known(names)
+        }
+        Columns::Unknown => Columns::Unknown,
+    }
+}
+
+fn through_base(name: &str, argv: &[String], input: &Columns) -> Columns {
     let operand = |at: usize| argv.get(at).map(String::as_str);
     // **A tool a config registered, which said what it produces.** Asked first, so a config can
     // declare columns for a name the shell has never heard of — and, since `run_tool` looks in the

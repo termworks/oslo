@@ -107,11 +107,20 @@ impl KeySource {
         match self {
             KeySource::Profile => Ok(None),
             KeySource::File(path) => match read(path, SMALL, Links::Follow)?.map(Zeroizing::new) {
-                Some(bytes) => std::str::from_utf8(&bytes)
-                    .map_err(|_| "not text".to_string())
-                    .and_then(super::native::read_secret)
-                    .map(Some)
-                    .map_err(|e| format!("{}: {e}", path.display())),
+                Some(bytes) => {
+                    let text = std::str::from_utf8(&bytes)
+                        .map_err(|_| format!("{}: not text", path.display()))?;
+                    match super::native::read_secret(text) {
+                        Ok(key) => Ok(Some(key)),
+                        Err(plain_err) => match super::hooked::unseal_key(text, Some(path)) {
+                            Some(Ok(unwrapped)) => super::native::read_secret(&unwrapped)
+                                .map(Some)
+                                .map_err(|e| format!("{}: {e}", path.display())),
+                            Some(Err(e)) => Err(format!("{}: {e}", path.display())),
+                            None => Err(format!("{}: {plain_err}", path.display())),
+                        },
+                    }
+                }
                 None => Ok(None),
             },
             KeySource::Command(argv) => KeySource::run(argv, timeout).map(Some),
@@ -160,40 +169,4 @@ pub fn generate(path: &std::path::Path) -> Result<super::native::SecretKey, Stri
             path.display()
         )),
     }
-}
-
-/// Generate a fresh secret key, seal it with the local TPM2, and write `OSLO-TPM-1:` at `path`.
-#[cfg(feature = "tpm")]
-pub fn generate_tpm(path: &std::path::Path) -> Result<super::native::SecretKey, String> {
-    let directory = path
-        .parent()
-        .ok_or_else(|| format!("{}: has no directory to be in", path.display()))?;
-    crate::private::directory(directory)?;
-    let fresh = super::native::generate_secret()?;
-    let sealed = super::tpm::seal_key(&fresh)?;
-    match crate::private::create(path, sealed.as_bytes())? {
-        true => Ok(fresh),
-        false => Err(format!(
-            "{}: something is already there, so no key was made over it",
-            path.display()
-        )),
-    }
-}
-
-/// Seal an existing plaintext key file at `path` into an `OSLO-TPM-1:` key in place.
-#[cfg(feature = "tpm")]
-pub fn seal_file_tpm(path: &std::path::Path) -> Result<super::native::SecretKey, String> {
-    use crate::private::{Links, read};
-    let bytes = read(path, SMALL, Links::Follow)?
-        .ok_or_else(|| format!("{}: key file does not exist", path.display()))?;
-    let text = Zeroizing::new(
-        String::from_utf8(bytes).map_err(|_| format!("{}: not text", path.display()))?,
-    );
-    if super::tpm::is_sealed_text(&text) {
-        return Err(format!("{}: already TPM2-sealed", path.display()));
-    }
-    let key = super::native::read_secret(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-    let sealed = super::tpm::seal_key(&key)?;
-    crate::private::replace(path, sealed.as_bytes())?;
-    Ok(key)
 }

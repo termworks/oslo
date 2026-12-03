@@ -155,21 +155,6 @@ pub fn run(args: &[String]) -> i32 {
                     };
                     println!("forward   {}   {state}", sock.display());
                 }
-                #[cfg(feature = "tpm")]
-                match secrets::tpm::status() {
-                    secrets::tpm::DeviceState::Ready(dev) => {
-                        println!("tpm2      {dev}   available");
-                    }
-                    secrets::tpm::DeviceState::Missing(dev) => {
-                        println!("tpm2      {dev}   not present");
-                    }
-                    secrets::tpm::DeviceState::Denied(dev) => {
-                        println!("tpm2      {dev}   permission denied (add user to `tss` group)");
-                    }
-                    secrets::tpm::DeviceState::Error(dev, err) => {
-                        println!("tpm2      {dev}   error: {err}");
-                    }
-                }
                 println!();
                 // A store whose crypto is another program's has no keys or recipients of oslo's to
                 // show, and printing the defaults it is not using would be a lie about what opens

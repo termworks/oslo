@@ -36,7 +36,7 @@ const SUBCOMMANDS: &[Sub] = &[
     // [`KEY`], and anything written twice is a thing that can disagree with itself.
     Sub {
         name: "key",
-        args: "init|seal-tpm|path [NAME]",
+        args: "init|path [NAME]",
         about: "give a profile a key, so it can be synced",
         flags: &[],
         note: "",
@@ -52,9 +52,9 @@ const SUBCOMMANDS: &[Sub] = &[
     },
     Sub {
         name: "import",
-        args: "[--tpm] [NAME]",
+        args: "[NAME]",
         about: "read one from standard input",
-        flags: &[("--tpm", "seal the imported key to the local TPM2 device")],
+        flags: &[],
         note: "Replacing whatever was there, because that is what importing means: the machine \
                that already has the profile is the authority, and this one is joining it.",
     },
@@ -120,20 +120,11 @@ pub(crate) const KEY: Menu = Menu {
 const KEYS: &[Sub] = &[
     Sub {
         name: "init",
-        args: "[--tpm] [NAME]",
+        args: "[NAME]",
         about: "make one, and print its fingerprint",
-        flags: &[("--tpm", "seal the new key to the local TPM2 device")],
+        flags: &[],
         note: "Refuses when there is already one, rather than replacing it. A machine joining an \
                existing profile imports that profile's key instead of making its own.",
-    },
-    Sub {
-        name: "seal-tpm",
-        args: "[NAME]",
-        about: "seal an existing plaintext profile key to the local TPM2 device",
-        flags: &[],
-        note: "Replaces the plaintext `OSLO-PROFILE-1:` file in place with an `OSLO-TPM-1:` blob \
-               bound to `/dev/tpmrm0` (or `$OSLO_TPM_DEVICE`). `oslo profile export` still prints \
-               the portable `OSLO-PROFILE-1:` form so it can be carried to another machine.",
     },
     Sub {
         name: "path",

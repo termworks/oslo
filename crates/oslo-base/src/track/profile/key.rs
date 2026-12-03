@@ -35,7 +35,7 @@ use zeroize::Zeroizing;
 pub type ProfileKey = Zeroizing<[u8; KEY]>;
 
 /// What a profile key file holds, so one is recognisable on sight.
-const PREFIX: &str = "OSLO-PROFILE-1:";
+pub(crate) const PREFIX: &str = "OSLO-PROFILE-1:";
 
 /// A key is 32 bytes, like every other key here.
 const KEY: usize = 32;
@@ -69,11 +69,22 @@ pub fn read(name: &str) -> Result<Option<ProfileKey>, String> {
     let Some(bytes) = crate::private::read(&path, SMALL, Links::Follow)?.map(Zeroizing::new) else {
         return Ok(None);
     };
-    std::str::from_utf8(&bytes)
-        .map_err(|_| "not text".to_string())
-        .and_then(decode)
-        .map(Some)
-        .map_err(|e| format!("{}: {e}", path.display()))
+    let text = std::str::from_utf8(&bytes).map_err(|_| format!("{}: not text", path.display()))?;
+    match decode(text) {
+        Ok(key) => Ok(Some(key)),
+        Err(plain_err) => {
+            #[cfg(feature = "secrets")]
+            if let Some(unsealed) = crate::secrets::hooked::unseal_key(text, Some(&path)) {
+                return match unsealed {
+                    Ok(unwrapped) => decode(&unwrapped)
+                        .map(Some)
+                        .map_err(|e| format!("{}: {e}", path.display())),
+                    Err(e) => Err(format!("{}: {e}", path.display())),
+                };
+            }
+            Err(format!("{}: {plain_err}", path.display()))
+        }
+    }
 }
 
 /// Make one for `name`, refusing to replace one that is already there.
@@ -121,57 +132,6 @@ pub fn install(name: &str, key: &[u8; KEY]) -> Result<PathBuf, String> {
     prepare(&path)?;
     crate::private::replace(&path, encode(key).as_bytes())?;
     Ok(path)
-}
-
-/// Generate a fresh profile key sealed with the local TPM2 device.
-#[cfg(feature = "tpm")]
-pub fn generate_tpm(name: &str) -> Result<ProfileKey, String> {
-    let path = located(name)?;
-    let key = fresh()?;
-    prepare(&path)?;
-    let sealed = crate::secrets::tpm::seal_key(&key)?;
-    match crate::private::create(&path, sealed.as_bytes())? {
-        true => Ok(key),
-        false => Err(format!(
-            "{name}: already has a key at {} — `oslo profile export` copies it to another machine",
-            path.display()
-        )),
-    }
-}
-
-/// Seal an existing plaintext profile key in place with the local TPM2 device.
-#[cfg(feature = "tpm")]
-pub fn seal_tpm(name: &str) -> Result<ProfileKey, String> {
-    use crate::private::{Links, SMALL};
-    let path = located(name)?;
-    let bytes = crate::private::read(&path, SMALL, Links::Follow)?
-        .ok_or_else(|| format!("{name}: has no key yet — `oslo profile key init --tpm {name}`"))?;
-    let text = Zeroizing::new(
-        String::from_utf8(bytes).map_err(|_| format!("{}: not text", path.display()))?,
-    );
-    if crate::secrets::tpm::is_sealed_text(&text) {
-        return Err(format!("{}: already TPM2-sealed", path.display()));
-    }
-    let key = decode(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-    let sealed = crate::secrets::tpm::seal_key(&key)?;
-    crate::private::replace(&path, sealed.as_bytes())?;
-    Ok(key)
-}
-
-/// Install `key` as `name`'s profile key, sealed with the local TPM2 device.
-#[cfg(feature = "tpm")]
-pub fn install_tpm(name: &str, key: &[u8; KEY]) -> Result<PathBuf, String> {
-    let path = located(name)?;
-    prepare(&path)?;
-    let sealed = crate::secrets::tpm::seal_key(key)?;
-    crate::private::replace(&path, sealed.as_bytes())?;
-    Ok(path)
-}
-
-/// Report whether `name`'s profile key file holds a TPM2-sealed key.
-#[cfg(feature = "tpm")]
-pub fn is_sealed(name: &str) -> bool {
-    path(name).is_some_and(|p| crate::secrets::tpm::is_sealed_file(&p))
 }
 
 fn located(name: &str) -> Result<PathBuf, String> {
@@ -232,15 +192,6 @@ pub fn decode(text: &str) -> Result<ProfileKey, String> {
         .map(str::trim)
         .find(|line| !line.is_empty() && !line.starts_with('#'))
         .ok_or("no profile key in it")?;
-    if line.starts_with("OSLO-TPM-1:") {
-        #[cfg(feature = "tpm")]
-        return crate::secrets::tpm::unseal_key(text);
-        #[cfg(not(feature = "tpm"))]
-        return Err(
-            "this oslo was built without the `tpm` feature and cannot open an OSLO-TPM-1 key"
-                .to_string(),
-        );
-    }
     let body = line
         .strip_prefix(PREFIX)
         .ok_or_else(|| format!("a profile key begins with {PREFIX}, and this does not"))?

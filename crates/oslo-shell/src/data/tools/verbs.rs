@@ -226,6 +226,10 @@ pub fn to_format(rows: &[Record], format: &str) -> Result<String, String> {
             );
             Ok(text.strip_suffix('\n').unwrap_or(&text).to_string())
         }
+        "tsv-typed" => {
+            let text = super::formats::typed::to_typed_tsv(rows);
+            Ok(text.strip_suffix('\n').unwrap_or(&text).to_string())
+        }
         other => Err(format!(
             "to: {other}: unknown format; oslo knows json, csv, tsv, text and table"
         )),

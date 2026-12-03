@@ -70,8 +70,9 @@ fn the_nested_menus_complete_their_own_rows() {
     }
     assert!(offered("oslo secret recipient rm --").contains(&"--from".to_string()));
     let key_subs = offered("oslo secret key ");
-    assert!(key_subs.contains(&"seal-tpm".to_string()), "{key_subs:?}");
-    assert!(offered("oslo secret key init --").contains(&"--tpm".to_string()));
+    for word in ["list", "add", "rm", "init"] {
+        assert!(key_subs.iter().any(|o| o == word), "{key_subs:?}");
+    }
     let key = offered("oslo secret key add ");
     for word in ["profile", "file", "command"] {
         assert!(key.iter().any(|o| o == word), "{key:?}");

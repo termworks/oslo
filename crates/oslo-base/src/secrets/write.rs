@@ -7,7 +7,7 @@
 use std::path::Path;
 
 use super::sync::{self, Kept, Stamp};
-use super::{Store, Zeroizing, hooked, place};
+use super::{Store, Zeroizing, place};
 
 impl Store {
     /// This store's directory made ready, and its `.lock` held until the answer is dropped.
@@ -16,20 +16,14 @@ impl Store {
         crate::private::lock(&self.directory, false)
     }
 
-    /// Seal `value` for `name`, telling anything watching before and after.
+    /// Seal `value` for `name`.
     pub(super) fn sealed(&self, name: &str, value: &[u8]) -> Result<Vec<u8>, String> {
-        hooked::touched(true, &self.name, name, true);
-        let sealed = self.seal_named(name, value)?;
-        hooked::touched(false, &self.name, name, true);
-        Ok(sealed)
+        self.seal_named(name, value)
     }
 
-    /// Open `sealed` as `name`'s, telling anything watching before and after.
+    /// Open `sealed` as `name`'s.
     pub(super) fn opened(&self, name: &str, sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
-        hooked::touched(true, &self.name, name, false);
-        let value = self.unseal_named(name, sealed);
-        hooked::touched(false, &self.name, name, false);
-        value
+        self.unseal_named(name, sealed)
     }
 
     /// Write `sealed` at `path` under the store's lock, with the stamp there carried forward.

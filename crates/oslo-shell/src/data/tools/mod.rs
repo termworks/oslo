@@ -56,6 +56,17 @@ pub fn run_tool(
     input: Option<Vec<Record>>,
     bytes: Option<&str>,
 ) -> Option<(i32, Option<Vec<Record>>)> {
+    let (status, rows) = run_tool_inner(name, words, input, bytes)?;
+    let rows = rows.map(|r| crate::data::derive::apply(name, r));
+    Some((status, rows))
+}
+
+fn run_tool_inner(
+    name: &str,
+    words: &[String],
+    input: Option<Vec<Record>>,
+    bytes: Option<&str>,
+) -> Option<(i32, Option<Vec<Record>>)> {
     // A tool the config registered. Looked up first so a config can add a name the shell does not
     // know; it cannot replace one it does, because a name already registered keeps its meaning.
     //
@@ -535,10 +546,12 @@ pub fn run_tool(
                 );
                 return Some((2, None));
             };
-            if let Some(bad) = too_many(name, words, 1) {
+            let typed = format == "tsv" && words.get(2).is_some_and(|w| w == "--typed");
+            if let Some(bad) = too_many(name, words, usize::from(typed) + 1) {
                 return Some(bad);
             }
-            match verbs::to_format(&input.unwrap_or_default(), format) {
+            let fmt = if typed { "tsv-typed" } else { format.as_str() };
+            match verbs::to_format(&input.unwrap_or_default(), fmt) {
                 Ok(text) => {
                     println!("{text}");
                     Some((0, None))

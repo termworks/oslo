@@ -421,20 +421,6 @@ pub fn public_of(secret: &[u8; KEY]) -> [u8; KEY] {
 
 /// The first secret key in what a file or a program gave us.
 pub fn read_secret(text: &str) -> Result<SecretKey, String> {
-    if let Some(line) = text
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty() && !line.starts_with('#'))
-        && line.starts_with("OSLO-TPM-1:")
-    {
-        #[cfg(feature = "tpm")]
-        return super::tpm::unseal_key(text);
-        #[cfg(not(feature = "tpm"))]
-        return Err(
-            "this oslo was built without the `tpm` feature and cannot open an OSLO-TPM-1 key"
-                .to_string(),
-        );
-    }
     read(text, SECRET, "key")
 }
 

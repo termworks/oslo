@@ -104,7 +104,6 @@ secrets = ["dep:base64"]
 # Named for the job rather than for what implements it: what sits behind it is oslo's business and
 # has changed before.
 crypt = ["secrets", "dep:chacha20poly1305", "dep:x25519-dalek", "dep:hkdf"]
-tpm = ["crypt"]
 # Exposes the lock and the reset that serialise tests touching the process-wide feature bitset.
 # Enabled by `oslo`'s dev-dependencies, so it is absent from any build that is not a test.
 
