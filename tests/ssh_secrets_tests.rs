@@ -1,0 +1,189 @@
+#![cfg(all(feature = "secrets", feature = "crypt"))]
+
+use oslo::env::Environment;
+use oslo::lua::LuaEngine;
+use oslo::secrets::agent::{AgentGuard, Policy};
+use oslo::secrets::{Store, remote};
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+
+/// End-to-end test: host agent serves an encrypted store over Unix socket,
+/// remote client reads via `OSLO_SECRET_SOCK` through CLI and `Store`.
+#[test]
+fn agent_serves_scoped_secrets_and_cli_reads_transparently() {
+    let host_dir = tempfile::tempdir().unwrap();
+    let host_data = host_dir.path().join("data");
+    let host_state = host_dir.path().join("state");
+    std::fs::create_dir_all(&host_data).unwrap();
+    std::fs::create_dir_all(&host_state).unwrap();
+
+    let bin = env!("CARGO_BIN_EXE_oslo");
+
+    // Seed two secrets on the "host" side using the real CLI.
+    for (name, val) in [
+        ("gh-token", "secret-gh-123"),
+        ("private-key", "never-share"),
+    ] {
+        let mut child = Command::new(bin)
+            .args(["secret", "set", name])
+            .env("XDG_DATA_HOME", &host_data)
+            .env("XDG_STATE_HOME", &host_state)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        use std::io::Write;
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(val.as_bytes())
+            .unwrap();
+        assert!(child.wait().unwrap().success());
+    }
+
+    // Point this process at the host XDG dirs while serving the agent.
+    let prev_data = std::env::var_os("XDG_DATA_HOME");
+    let prev_state = std::env::var_os("XDG_STATE_HOME");
+    unsafe {
+        std::env::set_var("XDG_DATA_HOME", &host_data);
+        std::env::set_var("XDG_STATE_HOME", &host_state);
+    }
+
+    let sock_dir = tempfile::tempdir().unwrap();
+    let sock_path = sock_dir.path().join("fwd.sock");
+    let policy = Policy {
+        store: None,
+        allow: vec!["gh-*".to_string()],
+    };
+    let agent = AgentGuard::start_at(sock_path.clone(), policy).unwrap();
+    assert!(remote::ping_at(agent.path()));
+
+    // Verify allowlist filtering directly over the wire.
+    let listed = remote::list_at(agent.path(), "user").unwrap();
+    assert_eq!(listed, vec!["gh-token".to_string()]);
+    let got = remote::get_at(agent.path(), "user", "gh-token").unwrap();
+    assert_eq!(got.as_slice(), b"secret-gh-123");
+    assert!(remote::get_at(agent.path(), "user", "private-key").is_err());
+
+    // Simulate a clean "remote" machine with empty XDG dirs and OSLO_SECRET_SOCK set.
+    let remote_dir = tempfile::tempdir().unwrap();
+    let remote_data = remote_dir.path().join("data");
+    let remote_state = remote_dir.path().join("state");
+    std::fs::create_dir_all(&remote_data).unwrap();
+    std::fs::create_dir_all(&remote_state).unwrap();
+
+    let out = Command::new(bin)
+        .args(["secret", "get", "gh-token"])
+        .env("XDG_DATA_HOME", &remote_data)
+        .env("XDG_STATE_HOME", &remote_state)
+        .env(remote::ENV_SOCK, agent.path())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.stdout, b"secret-gh-123");
+
+    let list_out = Command::new(bin)
+        .args(["secret", "list"])
+        .env("XDG_DATA_HOME", &remote_data)
+        .env("XDG_STATE_HOME", &remote_state)
+        .env(remote::ENV_SOCK, agent.path())
+        .output()
+        .unwrap();
+    assert!(list_out.status.success());
+    assert_eq!(String::from_utf8_lossy(&list_out.stdout).trim(), "gh-token");
+
+    let run_out = Command::new(bin)
+        .args([
+            "secret",
+            "run",
+            "TOKEN=gh-token",
+            "--",
+            "/bin/sh",
+            "-c",
+            "printf %s \"$TOKEN\"",
+        ])
+        .env("XDG_DATA_HOME", &remote_data)
+        .env("XDG_STATE_HOME", &remote_state)
+        .env(remote::ENV_SOCK, agent.path())
+        .output()
+        .unwrap();
+    assert!(run_out.status.success());
+    assert_eq!(run_out.stdout, b"secret-gh-123");
+
+    // Denied secret stays invisible on the remote side.
+    let denied = Command::new(bin)
+        .args(["secret", "get", "private-key"])
+        .env("XDG_DATA_HOME", &remote_data)
+        .env("XDG_STATE_HOME", &remote_state)
+        .env(remote::ENV_SOCK, agent.path())
+        .output()
+        .unwrap();
+    assert!(!denied.status.success());
+
+    // Dropping the guard closes the socket cleanly.
+    drop(agent);
+    assert!(!sock_path.exists());
+    assert!(!remote::ping_at(&sock_path));
+
+    // Restore env.
+    unsafe {
+        match prev_data {
+            Some(v) => std::env::set_var("XDG_DATA_HOME", v),
+            None => std::env::remove_var("XDG_DATA_HOME"),
+        }
+        match prev_state {
+            Some(v) => std::env::set_var("XDG_STATE_HOME", v),
+            None => std::env::remove_var("XDG_STATE_HOME"),
+        }
+    }
+    let _ = Store::named("user");
+}
+
+/// Lua settings parse `oslo.ssh.secrets` rules, interface lists, host patterns, and enable flag.
+#[test]
+fn lua_config_parses_ssh_secret_settings() {
+    let env = Arc::new(Mutex::new(Environment::new()));
+    let lua = LuaEngine::new().unwrap();
+    lua.setup_bindings(env).unwrap();
+    lua.eval_script(
+        r#"
+        oslo.ssh.secrets.enabled = true
+        oslo.ssh.secrets.ifaces = { "netbird0" }
+        oslo.ssh.secrets.hosts = { "*.netbird", "dev-*" }
+        oslo.ssh.secrets.rules = {
+            { iface = "netbird0", host = "lama.*", direct = true, store = "work", allow = { "gh-*" } },
+        }
+        "#,
+    )
+    .unwrap();
+    let (settings, problems) = lua.read_settings();
+    assert!(problems.is_empty(), "problems: {problems:?}");
+    assert!(settings.ssh.secrets.enabled);
+    assert_eq!(settings.ssh.secrets.ifaces, vec!["netbird0"]);
+    assert_eq!(settings.ssh.secrets.hosts, vec!["*.netbird", "dev-*"]);
+    assert_eq!(settings.ssh.secrets.rules.len(), 1);
+    let rule = &settings.ssh.secrets.rules[0];
+    assert_eq!(rule.iface.as_deref(), Some("netbird0"));
+    assert_eq!(rule.host.as_deref(), Some("lama.*"));
+    assert!(rule.direct);
+    assert_eq!(rule.store.as_deref(), Some("work"));
+    assert_eq!(rule.allow, vec!["gh-*"]);
+}
+
+/// Runtime feature toggle enables and disables the `ssh` builtin cleanly.
+#[test]
+fn feature_toggle_controls_ssh_builtin() {
+    let _guard = oslo::feature::TEST_STATE.write().unwrap();
+    oslo::feature::reset();
+    let env = Environment::new();
+    assert!(env.is_builtin("ssh"));
+    oslo::feature::set(oslo::feature::at::SSH, false);
+    assert!(!env.is_builtin("ssh"));
+    oslo::feature::set(oslo::feature::at::SSH, true);
+    assert!(env.is_builtin("ssh"));
+    oslo::feature::reset();
+}

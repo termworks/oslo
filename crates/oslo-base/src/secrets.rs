@@ -51,6 +51,7 @@
 //! and a shell that asks fifty times a day teaches you to keep the value somewhere else. Protecting
 //! it is the filesystem's job, the same as `~/.ssh/id_ed25519`.
 
+pub mod agent;
 pub mod child;
 pub mod cipher;
 pub mod conf;
@@ -66,9 +67,12 @@ mod natively;
 // Where the files are: the store, the key, and why those are two different directories.
 pub mod place;
 pub mod recipient;
+pub mod remote;
 // What lets a store travel: the stamp each file carries, and the merge that reads it. Deliberately
 // outside the sealed body, so a machine with no key for this store can still carry it.
 pub mod sync;
+#[cfg(feature = "tpm")]
+pub mod tpm;
 mod write;
 
 use place::{default_directory, named_identity};
@@ -228,14 +232,21 @@ impl Store {
         // nothing; so does a file that is not there at all.
         match sync::read_kept(&path)? {
             Some(kept) if !kept.stamp.deleted => self.opened(name, &kept.sealed),
-            _ => Err(self.missing(name)),
+            _ => {
+                if !self.name.starts_with(PLUGIN)
+                    && let Ok(value) = remote::get(&self.name, name)
+                {
+                    return Ok(value);
+                }
+                Err(self.missing(name))
+            }
         }
     }
 
     /// Every name kept here, sorted. Tombstones are not names anybody has, and nor is a file that is
     /// not a regular one or whose header is damaged.
     pub fn names(&self) -> Vec<String> {
-        sync::every_name(self)
+        let mut names: Vec<String> = sync::every_name(self)
             .into_iter()
             .filter(|name| {
                 self.path(name)
@@ -243,7 +254,18 @@ impl Store {
                     .and_then(|path| sync::read_kept(&path).ok().flatten())
                     .is_some_and(|kept| !kept.stamp.deleted)
             })
-            .collect()
+            .collect();
+        if !self.name.starts_with(PLUGIN)
+            && let Ok(extra) = remote::list(&self.name)
+        {
+            for name in extra {
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+            names.sort();
+        }
+        names
     }
 
     /// Forget the secret kept under `name`.

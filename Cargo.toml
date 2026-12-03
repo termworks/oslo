@@ -51,9 +51,11 @@ text = ["oslo-shell/text"]
 # `universal` — `set -U`: variables every session shares. See `oslo_shell::env::universal`.
 universal = ["oslo-shell/universal", "oslo-runtime/universal"]
 
-secrets = ["oslo-base/secrets", "oslo-runtime/secrets"]
+secrets = ["oslo-base/secrets", "oslo-shell/secrets", "oslo-runtime/secrets"]
 
 crypt = ["secrets", "oslo-base/crypt"]
+
+tpm = ["crypt", "oslo-base/tpm"]
 
 [dependencies]
 argc = { path = "vendor/argc", default-features = false, features = [

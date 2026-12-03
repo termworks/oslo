@@ -490,6 +490,8 @@ pub fn read_lua_settings(whole: &Value) -> (Settings, Vec<String>) {
         }
     }
 
+    settings.ssh = super::ssh::read_from(&oslo, &mut problems);
+
     (settings, problems)
 }
 
