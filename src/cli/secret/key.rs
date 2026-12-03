@@ -34,8 +34,6 @@ pub fn run(store: &Store, args: &[String]) -> i32 {
         }
         #[cfg(feature = "crypt")]
         Some("init") => init(store, &args[1..]),
-        #[cfg(feature = "crypt")]
-        Some("seal-tpm") => seal_tpm(store),
         Some("profile") => add(store, &KeySource::Profile),
         Some("add") => match source(&args[1..]) {
             Ok(source) => add(store, &source),
@@ -62,17 +60,7 @@ pub fn show(store: &Store) {
 /// Whether it is there, said in the fewest words that are true.
 fn state_of(source: &KeySource) -> &'static str {
     match source {
-        #[cfg(feature = "tpm")]
-        KeySource::Profile
-            if oslo::track::profile::key::is_sealed(&oslo::track::profile::current()) =>
-        {
-            "derived from this profile's key (tpm2-sealed)"
-        }
         KeySource::Profile => "derived from this profile's key",
-        #[cfg(feature = "tpm")]
-        KeySource::File(path) if path.exists() && secrets::tpm::is_sealed_file(path) => {
-            "present (tpm2-sealed)"
-        }
         KeySource::File(path) if path.exists() => "present",
         KeySource::File(_) => "not there yet",
         KeySource::Command(_) if secrets::key::no_exec() => "skipped: $OSLO_SECRET_NO_EXEC",
@@ -158,11 +146,9 @@ fn remove(store: &Store, source: &KeySource) -> i32 {
 /// whatever program the store names.
 #[cfg(feature = "crypt")]
 fn init(store: &Store, args: &[String]) -> i32 {
-    let use_tpm = match args {
-        [] => false,
-        [flag] if flag == "--tpm" => true,
-        _ => return fail("usage: oslo secret key init [--tpm]"),
-    };
+    if !args.is_empty() {
+        return fail("usage: oslo secret key init");
+    }
     let Some(path) = store.key_file() else {
         return fail(&format!(
             "{}: its key is the profile's — `oslo profile key init` makes that one, and \
@@ -174,19 +160,7 @@ fn init(store: &Store, args: &[String]) -> i32 {
         eprintln!("oslo secret key: {} is already there", path.display());
         return 1;
     }
-    let created = if use_tpm {
-        #[cfg(feature = "tpm")]
-        {
-            secrets::key::generate_tpm(&path)
-        }
-        #[cfg(not(feature = "tpm"))]
-        {
-            Err("this oslo was built without the `tpm` feature".to_string())
-        }
-    } else {
-        secrets::key::generate(&path)
-    };
-    match created {
+    match secrets::key::generate(&path) {
         Ok(secret) => {
             println!("{}", path.display());
             println!(
@@ -196,42 +170,5 @@ fn init(store: &Store, args: &[String]) -> i32 {
             0
         }
         Err(e) => fail(&e),
-    }
-}
-
-#[cfg(feature = "crypt")]
-fn seal_tpm(store: &Store) -> i32 {
-    let Some(path) = store.key_file() else {
-        if store
-            .keys
-            .iter()
-            .any(|source| matches!(source, KeySource::Profile))
-        {
-            return fail(&format!(
-                "{}: its key is the profile's — run `oslo profile key seal-tpm` to seal it with TPM2",
-                store.name
-            ));
-        }
-        return fail(&format!(
-            "{}: seal-tpm requires a `key file` or `key profile` store",
-            store.name
-        ));
-    };
-    #[cfg(feature = "tpm")]
-    match secrets::key::seal_file_tpm(&path) {
-        Ok(secret) => {
-            println!("{} (tpm2-sealed)", path.display());
-            println!(
-                "{}",
-                secrets::native::write_public(&secrets::native::public_of(&secret))
-            );
-            0
-        }
-        Err(e) => fail(&e),
-    }
-    #[cfg(not(feature = "tpm"))]
-    {
-        let _ = path;
-        fail("this oslo was built without the `tpm` feature")
     }
 }

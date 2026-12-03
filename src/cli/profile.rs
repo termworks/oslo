@@ -91,15 +91,10 @@ fn show(name: &str) -> i32 {
     }
     match profile::key::path(name) {
         Some(path) => {
-            #[cfg(feature = "tpm")]
-            let note = if profile::key::is_sealed(name) {
-                "never commit this, never sync it (tpm2-sealed)"
-            } else {
-                "never commit this, never sync it"
-            };
-            #[cfg(not(feature = "tpm"))]
-            let note = "never commit this, never sync it";
-            println!("key         {}   {note}", path.display());
+            println!(
+                "key         {}   never commit this, never sync it",
+                path.display()
+            );
         }
         None => println!("key         (nowhere)"),
     }
@@ -132,7 +127,6 @@ fn key(args: &[String]) -> i32 {
     }
     match args.first().map(String::as_str) {
         Some("init") => key_init(&args[1..]),
-        Some("seal-tpm") => key_seal_tpm(&args[1..]),
         Some("path") => match parse_name_only(&args[1..], "oslo profile key path [NAME]") {
             Ok(name) => match profile::key::path(&name) {
                 Some(path) => {
@@ -143,7 +137,7 @@ fn key(args: &[String]) -> i32 {
             },
             Err(e) => fail(&e),
         },
-        None => help::KEY.missing("key needs `init`, `seal-tpm` or `path`"),
+        None => help::KEY.missing("key needs `init` or `path`"),
         Some(other) => help::KEY.unknown(other),
     }
 }
@@ -156,64 +150,17 @@ fn parse_name_only(args: &[String], usage: &str) -> Result<String, String> {
     }
 }
 
-fn parse_tpm_and_name(args: &[String], usage: &str) -> Result<(bool, String), String> {
-    let mut use_tpm = false;
-    let mut name = None;
-    for arg in args {
-        if arg == "--tpm" && !use_tpm {
-            use_tpm = true;
-        } else if !arg.starts_with('-') && name.is_none() {
-            name = Some(arg.clone());
-        } else {
-            return Err(format!("usage: {usage}"));
-        }
-    }
-    Ok((use_tpm, name.unwrap_or_else(profile::current)))
-}
-
 fn key_init(args: &[String]) -> i32 {
-    let (use_tpm, name) = match parse_tpm_and_name(args, "oslo profile key init [--tpm] [NAME]") {
-        Ok(parsed) => parsed,
+    let name = match parse_name_only(args, "oslo profile key init [NAME]") {
+        Ok(name) => name,
         Err(e) => return fail(&e),
     };
-    let created = if use_tpm {
-        #[cfg(feature = "tpm")]
-        {
-            profile::key::generate_tpm(&name)
-        }
-        #[cfg(not(feature = "tpm"))]
-        {
-            Err("this oslo was built without the `tpm` feature".to_string())
-        }
-    } else {
-        profile::key::generate(&name)
-    };
-    match created {
+    match profile::key::generate(&name) {
         Ok(key) => {
             println!("{}", profile::key::fingerprint(&key));
             0
         }
         Err(e) => fail(&e),
-    }
-}
-
-fn key_seal_tpm(args: &[String]) -> i32 {
-    let name = match parse_name_only(args, "oslo profile key seal-tpm [NAME]") {
-        Ok(name) => name,
-        Err(e) => return fail(&e),
-    };
-    #[cfg(feature = "tpm")]
-    match profile::key::seal_tpm(&name) {
-        Ok(key) => {
-            println!("{} (tpm2-sealed)", profile::key::fingerprint(&key));
-            0
-        }
-        Err(e) => fail(&e),
-    }
-    #[cfg(not(feature = "tpm"))]
-    {
-        let _ = name;
-        fail("this oslo was built without the `tpm` feature")
     }
 }
 
@@ -241,8 +188,8 @@ fn export(name: &str) -> i32 {
 /// has the profile is the authority, and this one is joining it.
 fn import(args: &[String]) -> i32 {
     use std::io::Read;
-    let (use_tpm, name) = match parse_tpm_and_name(args, "oslo profile import [--tpm] [NAME]") {
-        Ok(parsed) => parsed,
+    let name = match parse_name_only(args, "oslo profile import [NAME]") {
+        Ok(name) => name,
         Err(e) => return fail(&e),
     };
     let mut text = String::new();
@@ -253,19 +200,7 @@ fn import(args: &[String]) -> i32 {
         Ok(key) => key,
         Err(e) => return fail(&e),
     };
-    let installed = if use_tpm {
-        #[cfg(feature = "tpm")]
-        {
-            profile::key::install_tpm(&name, &key)
-        }
-        #[cfg(not(feature = "tpm"))]
-        {
-            Err("this oslo was built without the `tpm` feature".to_string())
-        }
-    } else {
-        profile::key::install(&name, &key)
-    };
-    match installed {
+    match profile::key::install(&name, &key) {
         Ok(path) => {
             println!("{}\t{}", profile::key::fingerprint(&key), path.display());
             0

@@ -49,6 +49,7 @@
 //! header through anything that might treat it as text.
 
 mod defined;
+mod hooks;
 
 use super::util::{ok, put, text};
 use oslo_base::secrets::{self, Store};
@@ -71,6 +72,11 @@ pub fn build() -> Value {
 
     // oslo.secret.define(name, handlers) -> where this store's bytes live
     put(&mut secret, "define", |_, args| defined::define(&args));
+
+    // oslo.secret.hooks { pre/unlock = fn, post/lock = fn, unseal_key = fn }
+    put(&mut secret, "hooks", |_, args| {
+        hooks::configure(&args, allowed().is_some())
+    });
 
     // oslo.secret.through({argv…}, base64) -> base64, or nil + message
     //

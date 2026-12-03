@@ -71,8 +71,6 @@ pub mod remote;
 // What lets a store travel: the stamp each file carries, and the merge that reads it. Deliberately
 // outside the sealed body, so a machine with no key for this store can still carry it.
 pub mod sync;
-#[cfg(feature = "tpm")]
-pub mod tpm;
 mod write;
 
 use place::{default_directory, named_identity};
@@ -326,14 +324,18 @@ impl Store {
     }
 
     fn seal_as(&self, name: Option<&str>, value: &[u8]) -> Result<Vec<u8>, String> {
-        match &self.crypto {
+        let how = if name.is_some() { "write" } else { "seal" };
+        let mut guard = hooked::AccessGuard::enter(&self.name, name.unwrap_or(""), how)?;
+        let out = match &self.crypto {
             Crypto::Hook => hooked::encrypt(&self.name, name.unwrap_or(""), value),
             Crypto::Command(cipher) => match &cipher.encrypt {
                 Some(argv) => cipher::through_within(argv, value, self.timeout),
                 None => Err(self.half("decrypt", "encrypt", "write")),
             },
             Crypto::Native => self.seal_natively(name, value),
-        }
+        }?;
+        guard.mark_ok();
+        Ok(out)
     }
 
     /// Why a store that hands over one half of its crypto cannot do the other.
@@ -375,7 +377,9 @@ impl Store {
         name: Option<&str>,
         ciphertext: &[u8],
     ) -> Result<Zeroizing<Vec<u8>>, String> {
-        match &self.crypto {
+        let how = if name.is_some() { "read" } else { "unseal" };
+        let mut guard = hooked::AccessGuard::enter(&self.name, name.unwrap_or(""), how)?;
+        let out = match &self.crypto {
             Crypto::Hook => {
                 hooked::decrypt(&self.name, name.unwrap_or(""), ciphertext).map(Zeroizing::new)
             }
@@ -386,7 +390,9 @@ impl Store {
                 None => Err(self.half("encrypt", "decrypt", "read")),
             },
             Crypto::Native => self.unseal_natively(name, ciphertext),
-        }
+        }?;
+        guard.mark_ok();
+        Ok(out)
     }
 
     #[cfg(not(feature = "crypt"))]

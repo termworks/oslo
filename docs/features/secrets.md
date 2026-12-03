@@ -754,29 +754,47 @@ than no log.
 means, and shadowing it would make `oslo.secret.get` and `oslo secret get` disagree about your own
 secrets; the second is reached only through `oslo.secret.mine()`.
 
-## TPM2-sealed keys
+## Hardware-backed lock/unlock and key unsealing in Lua
 
-On Linux machines with a TPM 2.0 device (`/dev/tpmrm0`, or `$OSLO_TPM_DEVICE`), oslo can bind a
-32-byte key directly to the chip in pure Rust with no external libraries (`--features tpm`). A
-sealed key file begins with `OSLO-TPM-1:` instead of `OSLO-KEY-1:` or `OSLO-PROFILE-1:`, so stealing
-the file from disk alone is not enough to open it.
+Hardware sealing (TPM2, `tpm-fido2-thinkpad-linux`, `llavero`, YubiKey, `systemd-creds`, `gpg`,
+`pass`) is configured in Lua rather than compiled into the binary, via `oslo.secret.hooks`:
 
-```sh
-# default profile-backed store
-oslo profile key init --tpm
-oslo profile key seal-tpm
-oslo profile export | ssh laptop oslo profile import --tpm
-
-# per-store key file
-oslo secret key add file ~/.local/state/oslo/work.key
-oslo secret key init --tpm
-oslo secret key seal-tpm
+```lua
+-- Pre/post lock & unlock around every secret access (e.g. llavero or FIDO2 touch)
+oslo.secret.hooks {
+  pre = function(ctx) -- alias: `unlock`; ctx = { store, name, how }
+    local r = oslo.run { "llavero", "unlock" }
+    if not r.ok then
+      return false, "llavero unlock failed"
+    end
+  end,
+  post = function(ctx) -- alias: `lock`; ctx = { store, name, how, ok }
+    -- Always runs afterward, even if encryption/decryption failed.
+    oslo.run { "llavero", "lock" }
+  end,
+}
 ```
 
-`oslo secret where` reports whether `/dev/tpmrm0` is available, missing, or permission-denied (your
-user needs access to the `tss` group on Linux). Unsealed keys are cached in zeroized memory for the
-lifetime of the process keyed by device target and sealed blob hash, so batch commands like
-`oslo secret run --all` and `oslo secret rotate` unseal through the TPM once rather than per secret.
+A `pre`/`unlock` hook may also return `{ key = "OSLO-KEY-1:..." }` (or `"OSLO-PROFILE-1:..."`) to
+hand an unwrapped key directly into memory for that single operation — zeroized immediately on drop
+without touching disk.
+
+If your key file on disk (`default.key` or `key file ...`) holds a sealed blob in any format
+(`tpm2_unseal`, `tpm-fido2`, `systemd-creds decrypt`, `age -d`, …), supply `unseal_key`:
+
+```lua
+oslo.secret.hooks {
+  unseal_key = function(raw, path)
+    local r = oslo.run { "tpm2_unseal", "-c", path, capture = true }
+    if not r.ok then return nil, r.err end
+    return r.out
+  end,
+}
+```
+
+Passing `false` for a field clears it (`oslo.secret.hooks { pre = false }`), and
+`oslo.secret.hooks(nil)` clears all three. `oslo.on.pre_secret_access` can also veto access by
+returning `false`, and `oslo.on.post_secret_access` receives `ok = "true"|"false"` even on error.
 
 ## Forwarding secrets over SSH
 
@@ -810,15 +828,15 @@ Disable the `ssh` builtin at run time with `oslo.feature.set("ssh", false)`.
 | `$OSLO_SECRET_CONF` | the configuration file, absolutely |
 | `$OSLO_SECRET_STORE` | which store this shell and its children mean |
 | `$OSLO_SECRET_NO_EXEC` | skip every mechanism that would run a program |
-| `$OSLO_TPM_DEVICE` | override `/dev/tpmrm0` (accepts `unix:<socket>` for `swtpm`) |
 | `$OSLO_SECRET_SOCK` | forwarded host secret agent socket set by the `ssh` builtin |
 
 | hook | |
 |---|---|
 | `on-secret-encrypt` | asked to seal, for a `crypto hook` store. Answers base64, or `nil` for "not mine" |
 | `on-secret-decrypt` | the same, the other way |
-| `pre-secret-access` | a secret is about to be read or written: store, name, `read`/`write` |
-| `post-secret-access` | it just was |
+| `pre-secret-access` | runs before `read`/`write`/`seal`/`unseal`; returning `false` refuses access |
+| `post-secret-access` | always runs after (`ok = "true"\|"false"`), even when access failed |
+| `oslo.secret.hooks { pre/unlock, post/lock, unseal_key }` | Lua lock/unlock lifecycle and custom sealed-key unwrapping |
 | `oslo.secret.through(argv, base64)` | not a hook: the binary-safe pipe a handler calls to reach another program |
 
 There is no `init.lua` for any of this, and that is the point of the section above: a path read

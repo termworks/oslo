@@ -137,7 +137,7 @@ pub const HOOKS: &[Hook] = &[
     },
     Hook {
         name: "pre-secret-access",
-        answers: false,
+        answers: true,
     },
     Hook {
         name: "post-secret-access",

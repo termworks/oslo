@@ -18,7 +18,6 @@ const PUBLISHED: &str = "OSLO-PUB-1:";
 const PRIVATE: &[(&str, &str)] = &[
     ("OSLO-KEY-1:", "a secret key"),
     ("OSLO-PROFILE-1:", "a profile key"),
-    ("OSLO-TPM-1:", "a TPM2-sealed secret key"),
     ("AGE-SECRET-KEY-", "an age identity"),
 ];
 
