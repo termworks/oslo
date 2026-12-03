@@ -76,7 +76,7 @@ pub fn match_policy(cfg: &SshSecrets, target: &Target) -> Option<Policy> {
         return None;
     }
     if cfg.rules.is_empty() && cfg.ifaces.is_empty() && cfg.hosts.is_empty() {
-        return Some(Policy::default());
+        return None;
     }
 
     for rule in &cfg.rules {
@@ -236,9 +236,19 @@ mod tests {
     }
 
     #[test]
-    fn enabled_without_filters_matches_all() {
+    fn enabled_without_filters_fails_closed() {
         let cfg = SshSecrets {
             enabled: true,
+            ..Default::default()
+        };
+        assert!(match_policy(&cfg, &netbird_target()).is_none());
+    }
+
+    #[test]
+    fn explicit_wildcard_host_matches_all() {
+        let cfg = SshSecrets {
+            enabled: true,
+            hosts: vec!["*".into()],
             ..Default::default()
         };
         assert_eq!(

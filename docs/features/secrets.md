@@ -754,6 +754,52 @@ than no log.
 means, and shadowing it would make `oslo.secret.get` and `oslo secret get` disagree about your own
 secrets; the second is reached only through `oslo.secret.mine()`.
 
+## TPM2-sealed keys
+
+On Linux machines with a TPM 2.0 device (`/dev/tpmrm0`, or `$OSLO_TPM_DEVICE`), oslo can bind a
+32-byte key directly to the chip in pure Rust with no external libraries (`--features tpm`). A
+sealed key file begins with `OSLO-TPM-1:` instead of `OSLO-KEY-1:` or `OSLO-PROFILE-1:`, so stealing
+the file from disk alone is not enough to open it.
+
+```sh
+# default profile-backed store
+oslo profile key init --tpm
+oslo profile key seal-tpm
+oslo profile export | ssh laptop oslo profile import --tpm
+
+# per-store key file
+oslo secret key add file ~/.local/state/oslo/work.key
+oslo secret key init --tpm
+oslo secret key seal-tpm
+```
+
+`oslo secret where` reports whether `/dev/tpmrm0` is available, missing, or permission-denied (your
+user needs access to the `tss` group on Linux). Unsealed keys are cached in zeroized memory for the
+lifetime of the process keyed by device target and sealed blob hash, so batch commands like
+`oslo secret run --all` and `oslo secret rotate` unseal through the TPM once rather than per secret.
+
+## Forwarding secrets over SSH
+
+When both ends run oslo, the `ssh` builtin can automatically expose a read-only, scoped Unix socket
+agent to the remote session (`$OSLO_SECRET_SOCK` over OpenSSH `-R`) and clean it up on exit.
+
+```lua
+oslo.ssh.secrets.enabled = true
+oslo.ssh.secrets.ifaces = { "netbird0" }
+oslo.ssh.secrets.hosts = { "*.netbird" }
+oslo.ssh.secrets.rules = {
+  { iface = "netbird0", host = "core.*", direct = true, store = "work", allow = { "gh-*" } },
+}
+```
+
+**Fail closed.** Setting `enabled = true` with no `rules`, `ifaces`, or `hosts` forwards nothing
+(and emits a configuration diagnostic); use `hosts = { "*" }` explicitly if you want every host to
+match. `direct = true` (the default) checks kernel route and subnet membership so traffic routed via
+an exit node does not match an interface rule. Plugin stores (`plugin.*`) are never forwarded. Host
+decryption errors surface to the remote caller rather than looking like a missing secret.
+
+Disable the `ssh` builtin at run time with `oslo.feature.set("ssh", false)`.
+
 ## Configuration
 
 | | |
@@ -764,6 +810,8 @@ secrets; the second is reached only through `oslo.secret.mine()`.
 | `$OSLO_SECRET_CONF` | the configuration file, absolutely |
 | `$OSLO_SECRET_STORE` | which store this shell and its children mean |
 | `$OSLO_SECRET_NO_EXEC` | skip every mechanism that would run a program |
+| `$OSLO_TPM_DEVICE` | override `/dev/tpmrm0` (accepts `unix:<socket>` for `swtpm`) |
+| `$OSLO_SECRET_SOCK` | forwarded host secret agent socket set by the `ssh` builtin |
 
 | hook | |
 |---|---|

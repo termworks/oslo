@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.8.5] - 2026-12-03
+
+### <!-- 0 -->⛰️  Features
+
+- Add database compaction
+- Seal profile keys and cache unseals
+
+### <!-- 1 -->🐛 Bug Fixes
+
+- Fail closed ssh and surface errors
+
+### <!-- 3 -->📚 Documentation
+
+- Document tpm2, ssh secrets, and compaction
+
 ## [0.8.4] - 2026-12-03
 
 ### <!-- 1 -->🐛 Bug Fixes

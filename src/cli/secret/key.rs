@@ -62,6 +62,12 @@ pub fn show(store: &Store) {
 /// Whether it is there, said in the fewest words that are true.
 fn state_of(source: &KeySource) -> &'static str {
     match source {
+        #[cfg(feature = "tpm")]
+        KeySource::Profile
+            if oslo::track::profile::key::is_sealed(&oslo::track::profile::current()) =>
+        {
+            "derived from this profile's key (tpm2-sealed)"
+        }
         KeySource::Profile => "derived from this profile's key",
         #[cfg(feature = "tpm")]
         KeySource::File(path) if path.exists() && secrets::tpm::is_sealed_file(path) => {
@@ -196,8 +202,18 @@ fn init(store: &Store, args: &[String]) -> i32 {
 #[cfg(feature = "crypt")]
 fn seal_tpm(store: &Store) -> i32 {
     let Some(path) = store.key_file() else {
+        if store
+            .keys
+            .iter()
+            .any(|source| matches!(source, KeySource::Profile))
+        {
+            return fail(&format!(
+                "{}: its key is the profile's — run `oslo profile key seal-tpm` to seal it with TPM2",
+                store.name
+            ));
+        }
         return fail(&format!(
-            "{}: seal-tpm requires a `key file` store (add one with `oslo secret key add file PATH`)",
+            "{}: seal-tpm requires a `key file` or `key profile` store",
             store.name
         ));
     };

@@ -130,6 +130,24 @@ const SUBCOMMANDS: &[Sub] = &[
                else's, so this makes no tombstones and syncs nothing away.",
     },
     Sub {
+        name: "compact",
+        args: "[FILE] [--older-than DURATION | --all-tombstones] [--dry-run] [--yes] [--json]",
+        about: "reclaim space and retire expired tombstones",
+        flags: &[
+            (
+                "--older-than DURATION",
+                "drop tombstones older than DURATION (default 30d)",
+            ),
+            ("--all-tombstones", "drop every tombstone regardless of age"),
+            ("--dry-run", "show what would be retired without rewriting"),
+            ("--yes", "required to rewrite the database"),
+            JSON,
+        ],
+        note: "Rewrites the database into a fresh file and atomically replaces it, reclaiming \
+               free pages and dropping expired tombstones. Keep the retention window longer than \
+               any offline peer's absence so deleted commands do not return on sync.",
+    },
+    Sub {
         name: "export",
         args: "[FILE|-] [--format jsonl|text]",
         about: "write history out in a portable form",

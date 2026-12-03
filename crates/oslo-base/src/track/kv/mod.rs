@@ -18,7 +18,7 @@ use tagdata::{
     DB, Data, Error as TagdataError, MergeConflictPolicy, MergeOptions, OpenOptions, Tx,
 };
 
-pub(super) fn open_lock(path: &Path) -> Option<std::fs::File> {
+pub(in crate::track) fn open_lock(path: &Path) -> Option<std::fs::File> {
     file::open_lock(path)
 }
 

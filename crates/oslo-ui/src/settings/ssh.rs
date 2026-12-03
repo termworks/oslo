@@ -47,8 +47,28 @@ pub(crate) fn read_from(oslo: &Table, problems: &mut Vec<String>) -> Ssh {
     };
     let table = table.borrow();
     match table.get_str("secrets") {
-        Value::Bool(enabled) => ssh.secrets.enabled = enabled,
-        Value::Table(sec) => read_secrets(&sec.borrow(), &mut ssh.secrets, problems),
+        Value::Bool(enabled) => {
+            ssh.secrets.enabled = enabled;
+            if enabled {
+                problems.push(
+                    "oslo.ssh.secrets = true has no hosts, ifaces, or rules; configure a filter to forward"
+                        .to_string(),
+                );
+            }
+        }
+        Value::Table(sec) => {
+            read_secrets(&sec.borrow(), &mut ssh.secrets, problems);
+            if ssh.secrets.enabled
+                && ssh.secrets.rules.is_empty()
+                && ssh.secrets.ifaces.is_empty()
+                && ssh.secrets.hosts.is_empty()
+            {
+                problems.push(
+                    "oslo.ssh.secrets.enabled = true has no hosts, ifaces, or rules; configure a filter to forward"
+                        .to_string(),
+                );
+            }
+        }
         Value::Nil => {}
         _ => problems.push("oslo.ssh.secrets: expected a boolean or table".to_string()),
     }

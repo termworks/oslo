@@ -1,6 +1,6 @@
 # Features you can turn off
 
-Eight parts of the shell can be switched off and on by name while it runs. The mechanism is
+Nine parts of the shell can be switched off and on by name while it runs. The mechanism is
 deliberately not a second way to configure them: **a feature is a mask over your configuration and
 never an assignment to it**, so turning one back on gives you back whatever the config said rather
 than a hardcoded default.
@@ -55,6 +55,7 @@ those constants against the table rather than trusting them.
 | 5 | `marks` | `marks::enabled()` | whether the terminal can take marks, decided at startup |
 | 6 | `finder` | `open_finder` | `oslo.finder.enabled`, which is `true` by default |
 | 7 | `rm` | the builtin registry, and nowhere else | — |
+| 8 | `ssh` | the builtin registry and `builtin_ssh` | `oslo.ssh.secrets.enabled` and a matching rule |
 
 Every row has a real gate site, and that is a rule rather than an observation: a name that could be
 turned off with nothing reading the bit is indistinguishable from a typo in the name.
@@ -67,7 +68,7 @@ window title as well as the semantic boundaries, because they are written from t
 
 ### Turning off a builtin
 
-Three features name a builtin in `provides`: `direnv`, `abbr` and `rm`. Turning one off hands the
+Four features name a builtin in `provides`: `direnv`, `abbr`, `rm` and `ssh`. Turning one off hands the
 name back to `$PATH`.
 
 ```
@@ -205,7 +206,7 @@ project's variables stay set for the rest of the session.
 The pair is only half of it — the hook that runs direnv needs a guard too, since in an `.env.lua`
 directory the word `direnv` is oslo's builtin. `directory-environments.md` has the whole recipe.
 
-The names are `direnv`, `vi`, `suggest`, `abbr`, `notify`, `marks`, `finder` and `rm`. Anything else
+The names are `direnv`, `vi`, `suggest`, `abbr`, `notify`, `marks`, `finder`, `rm` and `ssh`. Anything else
 raises, listing the real ones — a config that turns off `direnvv` and is quietly obeyed looks
 exactly like a config that is not being read at all. `when` refuses anything that is not a function
 for the same reason: a string would be stored and then fail on every directory change, a long way
@@ -216,7 +217,7 @@ is these four Lua functions.
 
 ## What it cannot do
 
-- **Mask anything not in the table.** Eight rows, fixed at compile time, and a config cannot add
+- **Mask anything not in the table.** Nine rows, fixed at compile time, and a config cannot add
   one. The bitset is a `u32`, so a thirty-third feature would need a wider one; a test says so.
 - **Turn recording off.** See above. This is refused by name.
 - **Scope itself.** One atomic for the whole process, so a `set` inside a function or a hook applies
@@ -245,4 +246,5 @@ is these four Lua functions.
 | `crates/oslo-ui/src/lib.rs` | the `suggest` gate, before the sources are walked |
 | `crates/oslo-runtime/src/startup/native.rs` | the `finder` and `abbr` gates |
 | `crates/oslo-runtime/src/startup/notify.rs` | the `notify` gate |
+| `crates/oslo-shell/src/env/builtins/ssh.rs` | the `ssh` secret-forwarding gate |
 | `tests/feature_tests.rs` | the builtin gate through a spawned binary; predicates against `decide` |
