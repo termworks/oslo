@@ -273,6 +273,23 @@ Tab does not complete qualifier names inside the parentheses, and there is no ma
 the hint area yet. Enter expands a qualifier however many names it produces; it does not stop and
 ask first.
 
+## Custom qualifiers
+
+Configs can add their own qualifiers from Lua with `oslo.register_qualifier`:
+
+```lua
+oslo.register_qualifier("nonempty", function(e) return e.size > 0 end)
+oslo.register_qualifier {
+  name = "starts",
+  takes_value = true,
+  test = function(e, prefix) return e.name:sub(1, #prefix) == prefix end,
+}
+```
+
+Registered qualifiers work across all three surfaces — prompt `*.log(nonempty, starts app)`,
+`glob --nonempty --starts app '*.log'`, and `oslo.glob("*.log", { nonempty = true, starts = "app" })`.
+`oslo.qualifiers()` returns the sorted names of registered custom qualifiers.
+
 ## Where it lives
 
 | path | what is in it |
@@ -282,6 +299,8 @@ ask first.
 | `crates/oslo-base/src/glob/walk.rs` | the walker: `**`, the readdir cache, budgets, dedup |
 | `crates/oslo-base/src/glob/collate.rs` | the collation key and when it applies |
 | `crates/oslo-base/src/glob/qualify.rs` | the qualifier parser and filter, for all three surfaces |
+| `crates/oslo-base/src/glob/qualify/custom.rs` | custom Lua qualifier registry (`oslo.register_qualifier`) |
+| `crates/oslo-base/src/glob/qualify/git.rs` | git status qualifier lookups |
 | `crates/oslo-base/src/lossless.rs` | the `U+10FFXY` scheme: `encode`, `decode`, `to_os` |
 | `crates/oslo-shell/src/expand/glob.rs` | word runs to pattern, `GLOBIGNORE`, the no-match rules |
 | `crates/oslo-shell/src/exec/pipeline/mod.rs` | where a `failglob` miss is caught |

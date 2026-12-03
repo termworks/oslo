@@ -68,7 +68,9 @@ pub fn columns_at(line: &str, pos: usize) -> Option<Where> {
             continue;
         };
         if super::tool::lookup(stage_name).is_none() {
-            columns = Columns::Unknown;
+            columns = super::parsers::columns_for(&words)
+                .map(Columns::Known)
+                .unwrap_or(Columns::Unknown);
             continue;
         }
         columns = through(stage_name, &words, &columns);

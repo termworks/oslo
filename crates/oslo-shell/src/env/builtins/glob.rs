@@ -42,7 +42,10 @@ pub fn builtin_glob(_env: &mut Environment, args: &[String]) -> Result<i32> {
                     "path-re" => vec!["path".into(), "re".into()],
                     other => vec![other.to_string()],
                 };
-                if qualify::VALUED.contains(&name) || name == "path-re" {
+                if qualify::VALUED.contains(&name)
+                    || name == "path-re"
+                    || qualify::custom::takes_value(name)
+                {
                     match rest.next() {
                         Some(value) => item.push(value.clone()),
                         None => return usage(&format!("{flag} needs a value")),

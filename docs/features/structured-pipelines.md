@@ -790,6 +790,62 @@ design rather than extending it.
 | `open` `save` `sort` `find` `tee` `math` `join` | names POSIX and coreutils already have. This is **I2**, and `uniq` already proved what ignoring it costs |
 | yaml, toml, ini, xml | each costs a dependency, and the release is a static musl binary with no C toolchain. csv and tsv are hand-rolled for exactly this reason |
 
+## Extensions: `decode`, `derive`, streaming `emit`, virtual sinks, and typed TSV
+
+### External command parsers (`oslo.register_parser`)
+
+A config can claim an external command by `argv` when it feeds a structured verb (`where`, `sort-by`,
+`cols`, …). Bare invocations and byte pipes (`ss -tan`, `ss -tan | grep ESTAB`, `ss -tan | lines`)
+stay on the byte path untouched:
+
+```lua
+oslo.register_parser {
+  name = "ss",
+  claims = function(argv) return argv[1] == "ss" end,
+  columns = { "proto", "state", "local_addr", "peer_addr" },
+  parse = function(text, argv) ... end,
+}
+```
+
+### Derived columns and default display (`oslo.rows.derive`)
+
+Attach computed columns and an optional default display column list (`show`) to any built-in tool,
+custom tool, or decoded command:
+
+```lua
+oslo.rows.derive {
+  tool = "ps",
+  columns = { mb = function(r) return (r.rss or 0) / 1e6 end },
+  show = { "pid", "name", "mb" },
+}
+```
+
+Derived columns participate in `where`, `sort-by`, plan-time column checks, and Tab completion;
+`show` only filters default terminal table display while preserving every column for downstream verbs.
+
+### Streaming Lua tools (`emit`)
+
+`oslo.register_tool` accepts `emit = function(argv, input, yield)` in place of `rows`. Calling
+`yield(row)` pushes one row downstream and returns `false` once downstream (such as `first N`) has
+finished, stopping the producer immediately. Non-streamable verbs materialize emitted rows automatically.
+
+### Virtual sinks (`oslo.register_sink`, `/dev/rows:VAR`, `/dev/void`, `/dev/clip`)
+
+Output redirections on the last stage of a structured pipeline recognize virtual targets when no real
+file exists at that path and `--posix` is not active:
+
+* `/dev/void` — discards output cleanly.
+* `/dev/rows:VAR` — stores typed rows in memory; read back in Lua via `oslo.rows.var("VAR")` (`oslo.rows.vars()` lists names).
+* `/dev/clip` — copies rendered output to the clipboard via OSC 52 (overridable via `oslo.register_sink`).
+* `oslo.register_sink { prefix = "/dev/...", write = function(target, rows, text) ... end }` — custom targets (`oslo.sinks()` lists prefixes).
+
+### Lossless typed TSV (`to tsv --typed` / `from tsv`)
+
+`to tsv --typed` emits a `!type` header row and J8-style escapes (`\t`, `\n`, `\r`, `\\`, and
+`b'...\yXX'` for arbitrary non-UTF-8 bytes) so `int`, `float`, `bool`, `null` (`\N`), `str`, `size`,
+`duration`, `time`, `bytes`, and `error` round-trip losslessly. `from tsv` detects the `!type` header
+automatically (both materialized and streamed).
+
 ## Where it lives
 
 | path | what is in it |
@@ -802,7 +858,10 @@ design rather than extending it.
 | `crates/oslo-shell/src/data/tools/reshape.rs` | the twelve reshaping verbs, and the ten refused |
 | `crates/oslo-shell/src/data/tools/second.rs` | `lookup`, `append`, `merge` — the verbs that need a second stream |
 | `crates/oslo-shell/src/data/tools/detect.rs` | `detect-columns` — three rules for finding columns in somebody else's output |
-| `crates/oslo-shell/src/data/tools/formats.rs` | `from csv`, `to csv` and their tab-separated twins |
+| `crates/oslo-shell/src/data/tools/formats.rs`, `formats/typed.rs` | `from csv`, `to csv`, `from tsv`, `to tsv` (`--typed` J8 lossless TSV) |
+| `crates/oslo-shell/src/data/parsers.rs` | `oslo.register_parser` registry (`decode`) |
+| `crates/oslo-shell/src/data/derive.rs` | `oslo.rows.derive` registry (`columns` and `show`) |
+| `crates/oslo-shell/src/data/sinks.rs` | virtual sinks (`/dev/void`, `/dev/rows:VAR`, `/dev/clip`, `oslo.register_sink`) |
 | `crates/oslo-shell/src/data/path.rs` | `Path` — `metadata.name`, `images.0`, and the `?` that allows a gap |
 | `crates/oslo-shell/src/data/columns.rs` | `Columns`, `through` — the algebra, and what each verb does to a column set |
 | `crates/oslo-shell/src/data/complete.rs` | `columns_at` — what may be named at a point in a half-typed line |
@@ -817,10 +876,11 @@ design rather than extending it.
 | `crates/oslo-shell/src/data/lua.rs` | `to_lua`, `from_lua`, `rows_value`, `records_of` — the one crossing between a cell and a Lua value, both ways |
 | `crates/oslo-shell/src/data/custom.rs` | `register`, `rows_of` — the table a config's tools live in |
 | `crates/oslo-shell/src/exec/pipeline/structured.rs` | `structured_sinks`, `run`, `capture` |
-| `crates/oslo-shell/src/exec/pipeline/structured/stream.rs` | reading an upstream in slices when every part of a pipeline can be streamed |
+| `crates/oslo-shell/src/exec/pipeline/structured/stream.rs`, `stream/emitter.rs` | streaming byte bridges and Lua `emit` producers |
+| `crates/oslo-shell/src/exec/pipeline/structured/vsink.rs` | virtual redirection sink interception and delivery |
 | `crates/oslo-shell/src/exec/pipeline/structured/handover.rs` | `byte_suffix_at`, `hand_over`, `Printed` — where the tools stop and bytes take over |
 | `crates/oslo-shell/src/exec/pipeline/mod.rs` | `run_stages` — the one line where the byte path can be left |
-| `crates/oslo-runtime/src/lua/api/tool.rs` | `oslo.register_tool` and `oslo.tools` |
-| `crates/oslo-runtime/src/lua/api/rows.rs` | `oslo.rows` — the verbs as functions |
+| `crates/oslo-runtime/src/lua/api/tool.rs`, `parser.rs`, `sink.rs` | `oslo.register_tool` (`rows`/`emit`), `oslo.register_parser`, `oslo.register_sink` |
+| `crates/oslo-runtime/src/lua/api/rows.rs`, `rows/derive.rs` | `oslo.rows` verbs, `derive`, `var`, `vars` |
 | `src/main.rs` | `register_all` at startup, and `report_structured_audit` |
 | `tests/posix_stays_on_the_byte_path.rs` | the corpus assertion |

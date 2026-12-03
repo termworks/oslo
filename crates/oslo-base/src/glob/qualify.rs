@@ -21,7 +21,11 @@
 //! **Regex is only ever here**, never in a bare word: `foo.*` is a glob and a filename, and a
 //! shell that read it as a regex would change what a script means.
 
+pub mod custom;
+mod git;
+
 use super::ShellPattern;
+use git::GitSets;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::time::{Duration, SystemTime};
 
@@ -47,6 +51,7 @@ pub enum Test {
     Re { regex: regex::Regex, whole: bool },
     Num(i64, i64),
     Git(Git),
+    Custom { name: String, arg: Option<String> },
 }
 
 /// What `git ls-files` is asked.
@@ -108,7 +113,10 @@ pub const VALUED: &[&str] = &[
 
 /// Whether `word` names a qualifier — how the prompt tells `*(file)` from bash's `*(a|b)`.
 pub fn is_name(word: &str) -> bool {
-    word == "path" || VALUED.contains(&word) || from_items(&[vec![word.to_string()]]).is_ok()
+    word == "path"
+        || VALUED.contains(&word)
+        || custom::registered(word)
+        || from_items(&[vec![word.to_string()]]).is_ok()
 }
 
 /// Split at top-level commas and then into words, honouring `'…'` and `"…"`.
@@ -231,6 +239,34 @@ fn apply_item(q: &mut Qualifiers, words: &[&str]) -> Result<(), String> {
         "modified" => push(q, Test::Git(Git::Modified)),
         "ignored" => push(q, Test::Git(Git::Ignored)),
         "gitignore" => push(q, Test::Git(Git::NotIgnored)),
+        other if custom::registered(other) => {
+            if custom::takes_value(other) {
+                let value = arg(1)?.to_string();
+                push(
+                    q,
+                    Test::Custom {
+                        name: other.to_string(),
+                        arg: Some(value),
+                    },
+                ) + 1
+            } else if let Some(value) = words.get(1) {
+                push(
+                    q,
+                    Test::Custom {
+                        name: other.to_string(),
+                        arg: Some((*value).to_string()),
+                    },
+                ) + 1
+            } else {
+                push(
+                    q,
+                    Test::Custom {
+                        name: other.to_string(),
+                        arg: None,
+                    },
+                )
+            }
+        }
         other => return Err(format!("`{other}` is not a qualifier")),
     };
     match words.get(taken) {
@@ -510,6 +546,7 @@ fn passes(test: &Test, e: &Entry, now: SystemTime, git: &GitSets) -> bool {
         Test::Re { regex, whole } => regex.is_match(if *whole { &e.path } else { e.name() }),
         Test::Num(lo, hi) => first_number(e.name()).is_some_and(|n| (*lo..=*hi).contains(&n)),
         Test::Git(kind) => git.holds(*kind, &e.path),
+        Test::Custom { name, arg } => custom::eval(name, e, arg.as_deref()),
     }
 }
 
@@ -520,69 +557,6 @@ fn first_number(name: &str) -> Option<i64> {
         .take_while(char::is_ascii_digit)
         .collect();
     digits.parse().ok()
-}
-
-/// The answers `git ls-files` gave, asked once per expansion for the kinds the tests name.
-#[derive(Default)]
-struct GitSets {
-    sets: Vec<(Git, std::collections::HashSet<String>)>,
-}
-
-impl GitSets {
-    fn for_tests(tests: &[Test]) -> GitSets {
-        let mut sets = Vec::new();
-        for test in tests {
-            let Test::Git(kind) = test else { continue };
-            let ask = match kind {
-                Git::Tracked => vec!["ls-files", "-z"],
-                Git::Untracked => vec!["ls-files", "-z", "--others", "--exclude-standard"],
-                Git::Modified => vec!["ls-files", "-z", "--modified"],
-                Git::Ignored | Git::NotIgnored => {
-                    vec![
-                        "ls-files",
-                        "-z",
-                        "--others",
-                        "--ignored",
-                        "--exclude-standard",
-                        "--directory",
-                    ]
-                }
-            };
-            let listed = std::process::Command::new("git")
-                .args(&ask)
-                .stderr(std::process::Stdio::null())
-                .output()
-                .map(|out| {
-                    out.stdout
-                        .split(|b| *b == 0)
-                        .filter(|p| !p.is_empty())
-                        .map(|p| String::from_utf8_lossy(p).trim_end_matches('/').to_string())
-                        .collect()
-                })
-                .unwrap_or_default();
-            sets.push((*kind, listed));
-        }
-        GitSets { sets }
-    }
-
-    fn holds(&self, kind: Git, path: &str) -> bool {
-        let path = path
-            .strip_prefix("./")
-            .unwrap_or(path)
-            .trim_end_matches('/');
-        let listed = |k: Git| {
-            self.sets
-                .iter()
-                .find(|(have, _)| *have == k)
-                .is_some_and(|(_, set)| {
-                    set.contains(path) || set.iter().any(|dir| path.starts_with(&format!("{dir}/")))
-                })
-        };
-        match kind {
-            Git::NotIgnored => !listed(Git::NotIgnored),
-            other => listed(other),
-        }
-    }
 }
 
 #[cfg(test)]

@@ -188,3 +188,58 @@ fn the_awkward_values_survive_a_round_trip() {
         }
     }
 }
+
+#[test]
+fn typed_tsv_roundtrips_all_scalar_types_and_non_utf8_bytes() {
+    let rows = vec![
+        Record::from_pairs([
+            ("id", Val::Str("007".into())),
+            ("n", Val::Int(42)),
+            ("ratio", Val::Float(3.5)),
+            ("ok", Val::Bool(true)),
+            ("size", Val::Size(1_048_576)),
+            ("dur", Val::Duration(5_000_000)),
+            ("ts", Val::Time(1_700_000_000_000_000_000)),
+            (
+                "raw",
+                Val::Bytes(vec![0x00, b'a', 0xff, 0xfe, b'\n', b'\'']),
+            ),
+            ("msg", Val::Str("a\tb\nc\\d\re".into())),
+            ("err", Val::Error("stale mount".into())),
+        ]),
+        Record::from_pairs([
+            ("id", Val::Str(String::new())),
+            ("n", Val::Null),
+            ("ratio", Val::Null),
+            ("ok", Val::Bool(false)),
+            ("size", Val::Size(0)),
+            ("dur", Val::Duration(0)),
+            ("ts", Val::Time(0)),
+            ("raw", Val::Bytes(Vec::new())),
+            ("msg", Val::Null),
+            ("err", Val::Null),
+        ]),
+    ];
+
+    let encoded = typed::to_typed_tsv(&rows);
+    assert!(typed::is_typed_tsv(&encoded));
+    assert!(encoded.contains("\\yff\\yfe"), "{encoded}");
+
+    let decoded = from_delimited(&encoded, '\t').expect("typed tsv decodes");
+    assert_eq!(decoded, rows);
+}
+
+#[test]
+fn typed_tsv_preserves_mixed_column_types() {
+    let rows = vec![
+        Record::from_pairs([("v", Val::Int(7))]),
+        Record::from_pairs([("v", Val::Str("007".into()))]),
+        Record::from_pairs([("v", Val::Size(1024))]),
+        Record::from_pairs([("v", Val::Bytes(vec![0xde, 0xad]))]),
+        Record::from_pairs([("v", Val::Null)]),
+    ];
+    let encoded = typed::to_typed_tsv(&rows);
+    assert!(encoded.contains("!type\tany"), "{encoded}");
+    let decoded = from_delimited(&encoded, '\t').expect("mixed typed tsv decodes");
+    assert_eq!(decoded, rows);
+}

@@ -58,6 +58,8 @@
 
 /// Streaming a delimited document, where a record may span lines and the header names them all.
 mod delimited;
+/// Streaming pipelines led by a Lua `emit` tool.
+pub(super) mod emitter;
 
 use super::super::Pipeline;
 use crate::data::{Record, Sink, Val};

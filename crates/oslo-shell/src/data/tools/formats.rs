@@ -33,6 +33,8 @@
 //! rather than escapes. Two audiences, two formats; conflating them is how a header ends up in a
 //! hand-over.
 
+pub mod typed;
+
 use crate::data::{Record, Val, render_transport};
 
 /// The character between fields.
@@ -46,6 +48,9 @@ pub fn delimiter(format: &str) -> Option<char> {
 
 /// Rows from delimited text, taking the first line as the column names.
 pub fn from_delimited(input: &str, delimiter: char) -> Result<Vec<Record>, String> {
+    if delimiter == '\t' && typed::is_typed_tsv(input) {
+        return typed::from_typed_tsv(input);
+    }
     let mut records = split(input, delimiter)?;
     if records.is_empty() {
         return Ok(Vec::new());
@@ -155,6 +160,9 @@ fn quote(text: &str, delimiter: char, force: bool) -> String {
 /// field only at its start, and `""` is an escaped quote inside one), so a second implementation of
 /// them is a second thing to keep in step. This runs the same `split` and asks whether it was happy.
 pub fn is_complete(text: &str, delimiter: char) -> bool {
+    if delimiter == '\t' && typed::is_typed_tsv(text) {
+        return true;
+    }
     split(text, delimiter).is_ok()
 }
 

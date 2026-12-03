@@ -76,16 +76,87 @@ pub(super) fn glob(args: &[Value], function: &str) -> LuaResult<Vec<Value>> {
     }
     ok(list(paths.into_iter().map(|path| {
         let e = Entry::of(path, base);
-        record(vec![
-            ("path", Value::str(e.path.as_str())),
-            ("name", Value::str(e.name())),
-            ("ext", Value::str(e.ext())),
-            ("kind", Value::str(e.kind())),
-            ("size", Value::int(e.size as i64)),
-            ("modified", Value::int((e.mtime / 1_000_000_000) as i64)),
-            ("depth", Value::int(e.depth as i64)),
-        ])
+        entry_value(&e)
     })))
+}
+
+fn entry_value(e: &Entry) -> Value {
+    record(vec![
+        ("path", Value::str(e.path.as_str())),
+        ("name", Value::str(e.name())),
+        ("ext", Value::str(e.ext())),
+        ("kind", Value::str(e.kind())),
+        ("size", Value::int(e.size as i64)),
+        ("modified", Value::int((e.mtime / 1_000_000_000) as i64)),
+        ("depth", Value::int(e.depth as i64)),
+    ])
+}
+
+/// `oslo.register_qualifier(name, fn)` or `oslo.register_qualifier{ name = …, test = …, takes_value = … }`.
+pub(super) fn register_qualifier(args: &[Value]) -> LuaResult<Vec<Value>> {
+    let (name, takes_value, handler) = match args.first() {
+        Some(Value::Str(name)) => {
+            let Some(func @ Value::Function(_)) = args.get(1) else {
+                return Err(LuaError::new(
+                    "oslo.register_qualifier: argument #2 must be a function",
+                ));
+            };
+            (name.to_string(), false, func.clone())
+        }
+        Some(Value::Table(spec)) => {
+            let spec = spec.borrow();
+            let Value::Str(name) = spec.get_str("name") else {
+                return Err(LuaError::new(
+                    "oslo.register_qualifier: `name` must be a string",
+                ));
+            };
+            let func = match spec.get_str("test") {
+                f @ Value::Function(_) => f,
+                Value::Nil => match spec.get_str("fn") {
+                    f @ Value::Function(_) => f,
+                    _ => {
+                        return Err(LuaError::new(
+                            "oslo.register_qualifier: `test` must be a function",
+                        ));
+                    }
+                },
+                _ => {
+                    return Err(LuaError::new(
+                        "oslo.register_qualifier: `test` must be a function",
+                    ));
+                }
+            };
+            let takes_value = spec.get_str("takes_value").truthy();
+            (name.to_string(), takes_value, func)
+        }
+        _ => {
+            return Err(LuaError::new(
+                "oslo.register_qualifier: expects (name, fn) or a table",
+            ));
+        }
+    };
+    if name.is_empty() || name.chars().any(char::is_whitespace) {
+        return Err(LuaError::new(
+            "oslo.register_qualifier: `name` must be a non-empty identifier",
+        ));
+    }
+    let callback = std::rc::Rc::new(move |entry: &Entry, arg: Option<&str>| {
+        let mut call_args = vec![entry_value(entry)];
+        if let Some(a) = arg {
+            call_args.push(Value::str(a));
+        }
+        crate::lua::engine::call_here(&handler, call_args)
+            .ok()
+            .and_then(|vals| vals.into_iter().next())
+            .is_some_and(|v| v.truthy())
+    });
+    qualify::custom::register(&name, takes_value, callback);
+    ok(Value::Bool(true))
+}
+
+/// `oslo.qualifiers()`: sorted names of custom registered glob qualifiers.
+pub(super) fn qualifiers() -> LuaResult<Vec<Value>> {
+    ok(list(qualify::custom::names().into_iter().map(Value::str)))
 }
 
 /// `oslo.fs.match(name, pattern [, nocase])`: whether `name` matches, without the filesystem.

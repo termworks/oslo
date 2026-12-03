@@ -24,9 +24,9 @@
 use super::util::{native, put};
 use oslo_base::value::LuaError;
 use oslo_base::value::{Table, Value};
-use oslo_shell::data::Record;
-use oslo_shell::data::lua::{records_of, rows_value};
+use oslo_shell::data::lua::{from_lua, records_of, rows_value};
 use oslo_shell::data::plan::Shape;
+use oslo_shell::data::{Record, Val};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -51,24 +51,37 @@ pub fn install(oslo: &mut Table) {
             ));
         };
         let rows = spec.get_str("rows");
-        if !matches!(rows, Value::Function(_)) {
+        let emit = spec.get_str("emit");
+        let has_rows = matches!(rows, Value::Function(_));
+        let has_emit = matches!(emit, Value::Function(_));
+        if has_rows == has_emit {
             return Err(LuaError::new(
-                "oslo.register_tool: `rows` must be a function".to_string(),
+                "oslo.register_tool: supply either `rows` or `emit` as a function".to_string(),
             ));
         }
         let accepts = shape_of(&spec.get_str("accepts"), Shape::Nothing)?;
         let produces = shape_of(&spec.get_str("produces"), Shape::Rows)?;
 
-        // The handler goes into the pipeline's own table as an opaque closure, so that asking
-        // "is there a tool called this" does not mean reaching up into the Lua API. See
-        // `oslo_shell::data::custom`.
-        TOOLS.with(|slot| slot.borrow_mut().insert(name.to_string(), rows.clone()));
-        let handler = std::rc::Rc::new(
-            move |argv: &[String], input: Option<&[Record]>, bytes: Option<&str>| {
-                run_rows(&rows, argv, input, bytes)
-            },
-        );
-        oslo_shell::data::custom::register(&name, handler);
+        if has_rows {
+            TOOLS.with(|slot| slot.borrow_mut().insert(name.to_string(), rows.clone()));
+            let handler = std::rc::Rc::new(
+                move |argv: &[String], input: Option<&[Record]>, bytes: Option<&str>| {
+                    run_rows(&rows, argv, input, bytes)
+                },
+            );
+            oslo_shell::data::custom::register(&name, handler);
+        } else {
+            TOOLS.with(|slot| slot.borrow_mut().insert(name.to_string(), emit.clone()));
+            let handler = std::rc::Rc::new(
+                move |argv: &[String],
+                      input: Option<&[Record]>,
+                      bytes: Option<&str>,
+                      sink: oslo_shell::data::custom::EmitSink| {
+                    run_emit(&emit, argv, input, bytes, sink)
+                },
+            );
+            oslo_shell::data::custom::register_emitter(&name, handler);
+        }
         oslo_shell::data::tool::register(&name, accepts, produces);
         // **What it produces, so the planner and the menu can use it.** Optional: a tool that does
         // not say is `Unknown`, exactly as `from json` is, and nothing is refused on an `Unknown`.
@@ -184,6 +197,55 @@ fn run_rows(
 
     match crate::lua::engine::call_here(handler, vec![argv, given, raw]) {
         Ok(values) => Ok(records_of(values.first().unwrap_or(&Value::Nil))),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Run a streaming `emit(argv, input, yield, bytes)` handler, stopping when `yield` returns false.
+fn run_emit(
+    handler: &Value,
+    argv: &[String],
+    input: Option<&[Record]>,
+    bytes: Option<&str>,
+    sink: oslo_shell::data::custom::EmitSink,
+) -> Result<(), String> {
+    let mut list = Table::new();
+    for (i, word) in argv.iter().enumerate() {
+        list.set(Value::int(i as i64 + 1), Value::str(word));
+    }
+    let argv_val = Value::Table(std::rc::Rc::new(RefCell::new(list)));
+    let given = match input {
+        Some(rows) => rows_value(rows),
+        None => Value::Nil,
+    };
+    let raw = match bytes {
+        Some(text) => Value::str(text),
+        None => Value::Nil,
+    };
+
+    let active = std::rc::Rc::new(RefCell::new(Some(sink)));
+    let active_for_cb = std::rc::Rc::clone(&active);
+    let yield_fn = native("yield", move |_, args| {
+        let Some(row_val) = args.first() else {
+            return Err(LuaError::new("yield: expects a row table".to_string()));
+        };
+        let Val::Record(record) = from_lua(row_val) else {
+            return Err(LuaError::new(format!(
+                "yield: expects a row table, got {}",
+                row_val.type_name()
+            )));
+        };
+        let keep = match active_for_cb.borrow().as_ref() {
+            Some(sink) => (sink.borrow_mut())(record),
+            None => false,
+        };
+        Ok(vec![Value::Bool(keep)])
+    });
+
+    let result = crate::lua::engine::call_here(handler, vec![argv_val, given, yield_fn, raw]);
+    active.borrow_mut().take();
+    match result {
+        Ok(_) => Ok(()),
         Err(e) => Err(e.to_string()),
     }
 }
