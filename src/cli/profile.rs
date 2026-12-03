@@ -52,9 +52,7 @@ pub fn run(args: &[String]) -> i32 {
         Some("export") => MENU
             .extra("export", args, 1)
             .unwrap_or_else(|| export(&named(1))),
-        Some("import") => MENU
-            .extra("import", args, 1)
-            .unwrap_or_else(|| import(&named(1))),
+        Some("import") => import(&args[1..]),
         Some("sync") => sync::run(&args[1..]),
         // The two halves the far end of a sync runs, over ssh rather than typed. In the help
         // because a command that exists and is undocumented is worse than one that does not.
@@ -92,10 +90,17 @@ fn show(name: &str) -> i32 {
         None => println!("store       (nowhere: no $XDG_DATA_HOME and no $HOME)"),
     }
     match profile::key::path(name) {
-        Some(path) => println!(
-            "key         {}   never commit this, never sync it",
-            path.display()
-        ),
+        Some(path) => {
+            #[cfg(feature = "tpm")]
+            let note = if profile::key::is_sealed(name) {
+                "never commit this, never sync it (tpm2-sealed)"
+            } else {
+                "never commit this, never sync it"
+            };
+            #[cfg(not(feature = "tpm"))]
+            let note = "never commit this, never sync it";
+            println!("key         {}   {note}", path.display());
+        }
         None => println!("key         (nowhere)"),
     }
     match profile::key::read(name) {
@@ -125,29 +130,90 @@ fn key(args: &[String]) -> i32 {
         print!("{page}");
         return 0;
     }
-    let named = |at: usize| -> String {
-        args.get(at)
-            .filter(|word| !word.starts_with('-'))
-            .cloned()
-            .unwrap_or_else(profile::current)
-    };
     match args.first().map(String::as_str) {
-        Some("init") => match profile::key::generate(&named(1)) {
-            Ok(key) => {
-                println!("{}", profile::key::fingerprint(&key));
-                0
-            }
+        Some("init") => key_init(&args[1..]),
+        Some("seal-tpm") => key_seal_tpm(&args[1..]),
+        Some("path") => match parse_name_only(&args[1..], "oslo profile key path [NAME]") {
+            Ok(name) => match profile::key::path(&name) {
+                Some(path) => {
+                    println!("{}", path.display());
+                    0
+                }
+                None => fail("no $XDG_STATE_HOME and no $HOME, so there is nowhere for one"),
+            },
             Err(e) => fail(&e),
         },
-        Some("path") => match profile::key::path(&named(1)) {
-            Some(path) => {
-                println!("{}", path.display());
-                0
-            }
-            None => fail("no $XDG_STATE_HOME and no $HOME, so there is nowhere for one"),
-        },
-        None => help::KEY.missing("key needs `init` or `path`"),
+        None => help::KEY.missing("key needs `init`, `seal-tpm` or `path`"),
         Some(other) => help::KEY.unknown(other),
+    }
+}
+
+fn parse_name_only(args: &[String], usage: &str) -> Result<String, String> {
+    match args {
+        [] => Ok(profile::current()),
+        [name] if !name.starts_with('-') => Ok(name.clone()),
+        _ => Err(format!("usage: {usage}")),
+    }
+}
+
+fn parse_tpm_and_name(args: &[String], usage: &str) -> Result<(bool, String), String> {
+    let mut use_tpm = false;
+    let mut name = None;
+    for arg in args {
+        if arg == "--tpm" && !use_tpm {
+            use_tpm = true;
+        } else if !arg.starts_with('-') && name.is_none() {
+            name = Some(arg.clone());
+        } else {
+            return Err(format!("usage: {usage}"));
+        }
+    }
+    Ok((use_tpm, name.unwrap_or_else(profile::current)))
+}
+
+fn key_init(args: &[String]) -> i32 {
+    let (use_tpm, name) = match parse_tpm_and_name(args, "oslo profile key init [--tpm] [NAME]") {
+        Ok(parsed) => parsed,
+        Err(e) => return fail(&e),
+    };
+    let created = if use_tpm {
+        #[cfg(feature = "tpm")]
+        {
+            profile::key::generate_tpm(&name)
+        }
+        #[cfg(not(feature = "tpm"))]
+        {
+            Err("this oslo was built without the `tpm` feature".to_string())
+        }
+    } else {
+        profile::key::generate(&name)
+    };
+    match created {
+        Ok(key) => {
+            println!("{}", profile::key::fingerprint(&key));
+            0
+        }
+        Err(e) => fail(&e),
+    }
+}
+
+fn key_seal_tpm(args: &[String]) -> i32 {
+    let name = match parse_name_only(args, "oslo profile key seal-tpm [NAME]") {
+        Ok(name) => name,
+        Err(e) => return fail(&e),
+    };
+    #[cfg(feature = "tpm")]
+    match profile::key::seal_tpm(&name) {
+        Ok(key) => {
+            println!("{} (tpm2-sealed)", profile::key::fingerprint(&key));
+            0
+        }
+        Err(e) => fail(&e),
+    }
+    #[cfg(not(feature = "tpm"))]
+    {
+        let _ = name;
+        fail("this oslo was built without the `tpm` feature")
     }
 }
 
@@ -173,8 +239,12 @@ fn export(name: &str) -> i32 {
 ///
 /// **Replacing whatever was there**, because that is what importing means: the machine that already
 /// has the profile is the authority, and this one is joining it.
-fn import(name: &str) -> i32 {
+fn import(args: &[String]) -> i32 {
     use std::io::Read;
+    let (use_tpm, name) = match parse_tpm_and_name(args, "oslo profile import [--tpm] [NAME]") {
+        Ok(parsed) => parsed,
+        Err(e) => return fail(&e),
+    };
     let mut text = String::new();
     if let Err(e) = std::io::stdin().read_to_string(&mut text) {
         return fail(&format!("cannot read standard input: {e}"));
@@ -183,7 +253,19 @@ fn import(name: &str) -> i32 {
         Ok(key) => key,
         Err(e) => return fail(&e),
     };
-    match profile::key::install(name, &key) {
+    let installed = if use_tpm {
+        #[cfg(feature = "tpm")]
+        {
+            profile::key::install_tpm(&name, &key)
+        }
+        #[cfg(not(feature = "tpm"))]
+        {
+            Err("this oslo was built without the `tpm` feature".to_string())
+        }
+    } else {
+        profile::key::install(&name, &key)
+    };
+    match installed {
         Ok(path) => {
             println!("{}\t{}", profile::key::fingerprint(&key), path.display());
             0

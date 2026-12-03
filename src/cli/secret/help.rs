@@ -90,7 +90,7 @@ const SUBCOMMANDS: &[Sub] = &[
     // itself.
     Sub {
         name: "key",
-        args: "list|add|rm|init",
+        args: "list|add|rm|init|seal-tpm",
         about: "where this store's key comes from",
         flags: &[],
         note: "",
@@ -178,13 +178,22 @@ const KEYS: &[Sub] = &[
     },
     Sub {
         name: "init",
-        args: "",
+        args: "[--tpm]",
         about: "generate the key file now, rather than on the first `set`",
-        flags: &[],
+        flags: &[("--tpm", "seal the new key to the local TPM2 device")],
         note: "Only a store with a key file of its own has one to make: a store on the profile's \
                key is answered by `oslo profile key init`, and one whose crypto is another \
                program's has a key that belongs to that program. Prints the public half, because \
                that is the half that is useful — it goes in somebody else's `recipient add`.",
+    },
+    Sub {
+        name: "seal-tpm",
+        args: "",
+        about: "seal an existing plaintext key file to the local TPM2 device",
+        flags: &[],
+        note: "Replaces the plaintext `OSLO-KEY-1:` file in place with an `OSLO-TPM-1:` blob \
+               bound to `/dev/tpmrm0` (or `$OSLO_TPM_DEVICE`). For the default profile-backed \
+               store, use `oslo profile key seal-tpm` instead.",
     },
 ];
 

@@ -1,10 +1,13 @@
 //! Pure-Rust TPM 2.0 key sealing over `/dev/tpmrm0` (or `$OSLO_TPM_DEVICE`).
 
 use base64::Engine;
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
+use std::sync::{Mutex, OnceLock};
 use zeroize::Zeroizing;
 
 /// Text prefix for a TPM2-sealed secret key file.
@@ -96,12 +99,29 @@ pub fn seal_key(secret: &[u8; super::native::KEY]) -> Result<String, String> {
     Ok(format!("{PREFIX}{encoded}\n"))
 }
 
+/// Clear all cached unsealed TPM2 keys in this process.
+pub fn clear_cache() {
+    if let Some(cache) = UNSEAL_CACHE.get()
+        && let Ok(mut map) = cache.lock()
+    {
+        map.clear();
+    }
+}
+
 /// Unseal an `OSLO-TPM-1:` text blob back into a 32-byte secret key.
 pub fn unseal_key(text: &str) -> Result<super::native::SecretKey, String> {
     let line = first_line(text).ok_or_else(|| "there is no key in it".to_string())?;
     let body = line
         .strip_prefix(PREFIX)
         .ok_or_else(|| format!("a TPM key begins with {PREFIX}"))?;
+    let target = device_target();
+    let digest = cache_key(&target, line);
+    if let Ok(map) = unseal_cache().lock()
+        && let Some(cached) = map.get(&digest)
+    {
+        return Ok(Zeroizing::new(**cached));
+    }
+
     let blob = base64::engine::general_purpose::STANDARD
         .decode(body.trim())
         .map_err(|_| "TPM key is not valid base64".to_string())?;
@@ -133,7 +153,27 @@ pub fn unseal_key(text: &str) -> Result<super::native::SecretKey, String> {
     }
     let mut key = Zeroizing::new([0u8; super::native::KEY]);
     key.copy_from_slice(&plain);
+    if let Ok(mut map) = unseal_cache().lock() {
+        map.insert(digest, Zeroizing::new(*key));
+    }
     Ok(key)
+}
+
+type UnsealCache = HashMap<[u8; 32], super::native::SecretKey>;
+
+static UNSEAL_CACHE: OnceLock<Mutex<UnsealCache>> = OnceLock::new();
+
+fn unseal_cache() -> &'static Mutex<UnsealCache> {
+    UNSEAL_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn cache_key(target: &str, line: &str) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(b"oslo-tpm-cache-v1\0");
+    hasher.update(target.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(line.trim().as_bytes());
+    hasher.finalize().into()
 }
 
 fn device_target() -> String {
@@ -375,3 +415,7 @@ fn take_u16_slice<'a>(cur: &mut &'a [u8]) -> Result<&'a [u8], String> {
     *cur = rest;
     Ok(head)
 }
+
+#[cfg(test)]
+#[path = "tpm_tests.rs"]
+mod tests;
