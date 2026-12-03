@@ -66,35 +66,48 @@
           { minimal ? false }:
           let
             binaryName = if minimal then "oslo-minimal" else "oslo";
+            built = pkgs.pkgsStatic.rustPlatform.buildRustPackage {
+              pname = binaryName;
+              inherit version;
+              src = ./.;
+
+              cargoLock = {
+                lockFile = ./Cargo.lock;
+                outputHashes = {
+                  "luna-0.7.1" = "sha256-XpKpeVmobKv9NXCaiQ9gp52qr1AjdKe7fnhlW1Fx2Y4=";
+                  "rune-0.1.7" = "sha256-UOIEHTppVeuucvZeueSwLuG4JrmyrJJ92nDr3w8XJDM=";
+                  "tagdata-0.1.4" = "sha256-L/Fa0gS4hTrbaWvuvBB4NJ85xud8ixv7sSalLKRINQU=";
+                  "vista-recall-0.1.2" = "sha256-Zi3pKV0pZNZh/XM8dE+uhHIJuieT977D0bAD91/qrhY=";
+                };
+              };
+              buildNoDefaultFeatures = true;
+              buildFeatures = lib.optionals (!minimal) fullFeatures;
+              cargoBuildFlags = [
+                "--bin"
+                "oslo"
+              ];
+              stripAllList = [ "bin" ];
+
+              doCheck = false;
+              doInstallCheck = false;
+            };
           in
-          pkgs.pkgsStatic.rustPlatform.buildRustPackage {
+          pkgs.stdenvNoCC.mkDerivation {
             pname = binaryName;
             inherit version;
-            src = ./.;
+            dontUnpack = true;
+            dontConfigure = true;
+            dontBuild = true;
+            dontFixup = true;
 
-            cargoLock = {
-              lockFile = ./Cargo.lock;
-              outputHashes = {
-                "luna-0.7.1" = "sha256-XpKpeVmobKv9NXCaiQ9gp52qr1AjdKe7fnhlW1Fx2Y4=";
-                "rune-0.1.7" = "sha256-UOIEHTppVeuucvZeueSwLuG4JrmyrJJ92nDr3w8XJDM=";
-                "tagdata-0.1.4" = "sha256-L/Fa0gS4hTrbaWvuvBB4NJ85xud8ixv7sSalLKRINQU=";
-                "vista-recall-0.1.2" = "sha256-Zi3pKV0pZNZh/XM8dE+uhHIJuieT977D0bAD91/qrhY=";
-              };
-            };
-            buildNoDefaultFeatures = true;
-            buildFeatures = lib.optionals (!minimal) fullFeatures;
-            cargoBuildFlags = [
-              "--bin"
-              "oslo"
-            ];
-            stripAllList = [ "bin" ];
+            installPhase = ''
+              runHook preInstall
+              install -Dm755 "${built}/bin/oslo" "$out/bin/${binaryName}"
+              runHook postInstall
+            '';
 
-            doCheck = false;
             doInstallCheck = true;
             nativeInstallCheckInputs = [ pkgs.binutils ];
-            postInstall = lib.optionalString minimal ''
-              mv "$out/bin/oslo" "$out/bin/${binaryName}"
-            '';
             installCheckPhase = ''
               runHook preInstallCheck
 

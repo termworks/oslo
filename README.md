@@ -199,18 +199,10 @@ not published to the cache unless they are also tagged with a matching release t
 
 #### Publishing setup
 
-1. Add the organization Actions secrets `ATTIC_TOKEN` (an Attic token that may
-   push to the `bresilla` cache) and `PIN_TOKEN` (the cache's pins API token);
-   `NETBIRD_SETUP_KEY` is only needed for uploads over 95 MB.
-2. Commit the workflow, then push a release tag matching `v*` that includes it.
-   Branch pushes, release events, and manual dispatch do not trigger publishing.
-
-`.github/workflows/nix-cache.yml` builds both variants on native x86_64 and ARM64
-Linux runners. After the flake's install checks pass, the shared
-[`attic-push`](https://github.com/bresilla/nixos/tree/main/.github/actions/attic-push)
-action uploads only the paths cache.nixos.org does not have and sets both pins;
-fresh runners then verify downloads and shell startup with builders disabled.
-Pull requests do not run this publishing workflow.
+`.muros.lua` configures [build.bresilla.com](https://build.bresilla.com/) to build
+both variants (`oslo` and `oslo-minimal`) for `x86_64-linux` and `aarch64-linux`
+on every `v*` release tag, push them to the `bresilla` cache, and update their
+`{name}-{system}` pins.
 
 The tokens are secrets: do not commit them or place them in `flake.nix`.
 
