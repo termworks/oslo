@@ -454,6 +454,11 @@ pub fn run_repl(login: bool, no_rc: bool, no_profile: bool) -> ! {
                 // Close command output before post-command reports and notifications.
                 print!("{}", interaction.finish(terminal_status));
                 let _ = std::io::Write::flush(&mut std::io::stdout());
+                let end_status = res.as_ref().copied().unwrap_or(1);
+                oslo_ui::edit::events::Tracker::emit_command_end(
+                    end_status,
+                    elapsed.as_millis() as u64,
+                );
                 // A chain that stopped part-way says where, and what would carry on from there.
                 // One line, and only when there is something to say: a chain that finished, or a
                 // single command that failed, prints nothing.
