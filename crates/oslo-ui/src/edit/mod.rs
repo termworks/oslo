@@ -14,5 +14,6 @@ pub mod layout;
 pub mod object;
 pub mod pair;
 pub mod screen;
+pub mod semantic;
 pub mod session;
 pub mod vi;

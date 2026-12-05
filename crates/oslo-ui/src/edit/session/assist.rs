@@ -191,6 +191,16 @@ pub trait Assist {
     fn key_hook(&mut self, _key: Key, _line: &str, _cursor: usize) -> Option<KeyHook> {
         None
     }
+
+    /// Semantic analysis of the current buffer for OSC 1334 visual feedback.
+    fn semantic_snapshot(
+        &mut self,
+        _line: &str,
+        _cursor: usize,
+        _check_word: bool,
+    ) -> Option<super::super::semantic::LineAnalysis> {
+        None
+    }
 }
 
 /// An `Assist` that does nothing, for tests and for a shell that has not wired one yet.

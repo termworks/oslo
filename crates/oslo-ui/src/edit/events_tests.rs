@@ -117,3 +117,112 @@ fn classifies_all_spark_actions() {
         })
     );
 }
+
+struct MockSemanticAssist {
+    analysis: Option<super::super::semantic::LineAnalysis>,
+}
+
+impl Assist for MockSemanticAssist {
+    fn semantic_snapshot(
+        &mut self,
+        _line: &str,
+        _cursor: usize,
+        _check_word: bool,
+    ) -> Option<super::super::semantic::LineAnalysis> {
+        self.analysis.clone()
+    }
+}
+
+#[test]
+fn emits_edge_triggered_semantic_cmd_and_env_events() {
+    use super::super::semantic::*;
+
+    let mut tracker = Tracker {
+        active: true,
+        before: Before::default(),
+        pending: Some(Pending::Space { word_len: 3 }),
+        semantic: SemanticEmitted::default(),
+    };
+    let session = Session::new("sudo gti ", 9);
+    let placed = Placed {
+        text: "$ sudo gti ".into(),
+        cursor_row: 0,
+        cursor_col: 11,
+        rows: 1,
+    };
+    let mut assist = MockSemanticAssist {
+        analysis: Some(LineAnalysis {
+            elevated: Some(ElevatedMatch {
+                char_start: 0,
+                char_len: 4,
+                word: "sudo".into(),
+            }),
+            danger: Some(DangerMatch {
+                kind: "rm_rf",
+                severity: "critical",
+                char_start: 5,
+                char_len: 6,
+                text: "rm -rf".into(),
+            }),
+            unclosed: Some(UnclosedMatch {
+                char_start: 2,
+                kind: "\"",
+            }),
+            secret: true,
+            branch_guard: Some(BranchGuard {
+                branch: "main".into(),
+                cmd: "git push".into(),
+            }),
+            word_check: Some(WordCheck::Command {
+                char_start: 5,
+                char_len: 3,
+                word: "gti".into(),
+                status: CommandStatus::Unknown {
+                    suggestion: Some("git".into()),
+                },
+            }),
+        }),
+    };
+
+    let mut buf = Vec::new();
+    tracker.flush("$ ", &session, &placed, 80, 0, &mut assist, &mut buf);
+    let out = String::from_utf8(buf).unwrap();
+    assert!(out.contains("1334;event;edit;{\"action\":\"space\",\"word_len\":3}"));
+    assert!(out.contains("1334;event;cmd;{\"action\":\"unknown\",\"from_dx\":-4,\"from_dy\":0,\"len\":3,\"word\":\"gti\",\"suggestion\":\"git\"}"));
+    assert!(out.contains("1334;event;cmd;{\"action\":\"elevated\",\"active\":true"));
+    assert!(
+        out.contains("1334;event;cmd;{\"action\":\"danger\",\"active\":true,\"kind\":\"rm_rf\"")
+    );
+    assert!(out.contains("1334;event;cmd;{\"action\":\"unclosed\",\"active\":true"));
+    assert!(out.contains("1334;event;cmd;{\"action\":\"secret\",\"active\":true}"));
+    assert!(out.contains(
+        "1334;event;cmd;{\"action\":\"branch_guard\",\"active\":true,\"branch\":\"main\""
+    ));
+
+    // Repeating the same state emits no duplicate armed messages.
+    assist.analysis.as_mut().unwrap().word_check = None;
+    let mut buf_same = Vec::new();
+    tracker.flush("$ ", &session, &placed, 80, 0, &mut assist, &mut buf_same);
+    assert!(buf_same.is_empty());
+
+    // Clearing all states emits disarm transitions.
+    assist.analysis = Some(LineAnalysis::default());
+    let mut buf_off = Vec::new();
+    tracker.flush("$ ", &session, &placed, 80, 0, &mut assist, &mut buf_off);
+    let out_off = String::from_utf8(buf_off).unwrap();
+    assert!(out_off.contains("1334;event;cmd;{\"action\":\"elevated\",\"active\":false}"));
+    assert!(out_off.contains("1334;event;cmd;{\"action\":\"danger\",\"active\":false}"));
+    assert!(out_off.contains("1334;event;cmd;{\"action\":\"unclosed\",\"active\":false}"));
+    assert!(out_off.contains("1334;event;cmd;{\"action\":\"secret\",\"active\":false}"));
+    assert!(out_off.contains("1334;event;cmd;{\"action\":\"branch_guard\",\"active\":false}"));
+
+    let env_seq = encode_env_context(&EnvContext {
+        root: false,
+        ssh: true,
+        ssh_host: "srv".into(),
+        prod: true,
+        nix: true,
+        label: "PROD SSH:srv".into(),
+    });
+    assert!(env_seq.contains("1334;event;env;{\"action\":\"context\",\"root\":false,\"ssh\":true,\"ssh_host\":\"srv\",\"prod\":true,\"nix\":true,\"label\":\"PROD SSH:srv\"}"));
+}

@@ -90,4 +90,25 @@ pub(super) fn each_prompt(
     timing::phase("prompt-command", || {
         integration::prompt_command(env, last_status)
     });
+
+    if oslo_ui::edit::events::enabled() {
+        if let Ok(guard) = env.lock() {
+            let is_root = nix::unistd::Uid::effective().is_root();
+            let ctx = oslo_ui::edit::semantic::detect_env_context(is_root, |k| guard.get_var(k));
+            oslo_ui::edit::events::Tracker::emit_env_context(&ctx);
+        }
+        let (running, stopped) = oslo_shell::exec::job::with_jobs(|table| {
+            let mut r = 0usize;
+            let mut s = 0usize;
+            for job in table.jobs() {
+                match job.state {
+                    oslo_shell::exec::job::JobState::Running => r += 1,
+                    oslo_shell::exec::job::JobState::Stopped => s += 1,
+                    _ => {}
+                }
+            }
+            (r, s)
+        });
+        oslo_ui::edit::events::Tracker::emit_jobs(running, stopped);
+    }
 }

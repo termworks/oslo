@@ -146,6 +146,18 @@ pub(super) fn arrive(env: &Mutex<Environment>, lua: &LuaEngine, dir: &Path) {
     // must not be visible to it.
     crate::lua::api::direnv::promote_unload();
     for event in events.unwrap_or_default() {
+        match &event {
+            Event::Loaded { owner, .. } => {
+                oslo_ui::edit::events::Tracker::emit_direnv("loaded", &owner.to_string_lossy());
+            }
+            Event::Unloaded { owner } => {
+                oslo_ui::edit::events::Tracker::emit_direnv("unloaded", &owner.to_string_lossy());
+            }
+            Event::Failed { path, .. } => {
+                oslo_ui::edit::events::Tracker::emit_direnv("failed", &path.to_string_lossy());
+            }
+            _ => {}
+        }
         report::event(&event);
         // The detail belongs under the failure it explains, and nowhere else — a successful load
         // that printed nothing should not be followed by an empty block.
