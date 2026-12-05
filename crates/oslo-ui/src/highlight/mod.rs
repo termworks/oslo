@@ -217,32 +217,10 @@ pub fn classify(spans: &[Span], ctx: &Context<'_>) -> Vec<(String, TokenType)> {
     out
 }
 
-/// Which of the four "this is the thing being run" colours a command word takes.
-/// Commands that run what follows them as somebody else.
-///
-/// Deliberately short. Every entry here changes what every later word on the line is able to do,
-/// which is what earns the loudest colour in the theme; a list that also held `rm` and `dd` would
-/// spend that colour on things that are merely destructive, and a warning shown constantly is a
-/// warning nobody reads.
-const RUNS_AS_ANOTHER_USER: &[&str] = &["sudo", "doas", "su", "pkexec", "run0"];
-
 fn command_token(name: &str, ctx: &Context<'_>) -> TokenType {
     if name.is_empty() {
         return TokenType::Plain;
     }
-    // A word still being typed is not yet wrong. Marking it red on the first keystroke and green
-    // on the last makes the whole line flicker, which is what fish avoids by only colouring a
-    // command once it is complete — here, once something resolves.
-    // Checked before anything else, and by name rather than by what it resolves to: the point is
-    // that the *rest of the line* runs as another user, which is true whether or not this machine
-    // happens to have the program installed. A `sudo` that does not resolve is still a warning.
-    if RUNS_AS_ANOTHER_USER.contains(&name) {
-        return TokenType::Danger;
-    }
-    // `\cmd` and `\\cmd` ask for the thing the shell's own name is standing in front of, so they
-    // must be resolved by what they will actually *reach* — not looked up with the backslash
-    // still on, which resolves to nothing and paints a working line as an error. The same bug
-    // `=cmd` has below, and the rules are `exec::simple::escape`'s table.
     if let Some(rest) = name.strip_prefix(r"\\") {
         // Only the builtin is skipped; a function by that name still answers.
         return escaped_token(rest, ctx, true);
@@ -311,9 +289,6 @@ fn escaped_token(name: &str, ctx: &Context<'_>, functions_answer: bool) -> Token
     if name.is_empty() {
         return TokenType::Plain;
     }
-    if RUNS_AS_ANOTHER_USER.contains(&name) {
-        return TokenType::Danger;
-    }
     if functions_answer && (ctx.is_function)(name) {
         return TokenType::Function;
     }
@@ -334,35 +309,12 @@ fn escaped_token(name: &str, ctx: &Context<'_>, functions_answer: bool) -> Token
 pub fn paint(line: &str, ctx: &Context<'_>) -> String {
     let theme = theme::current();
     let depth = theme::depth();
-    let mut tokens = classify(&lex(line), ctx);
-    pad_danger(&mut tokens);
+    let tokens = classify(&lex(line), ctx);
     let mut out = String::with_capacity(line.len() * 2);
     for (text, token) in tokens {
         out.push_str(&token.style(&theme.syntax).paint(&text, depth));
     }
     out
-}
-
-/// Widen the `sudo` field over the spaces already beside it.
-///
-/// Existing neighboring spaces are moved into the danger token without changing line width.
-fn pad_danger(tokens: &mut [(String, TokenType)]) {
-    for at in 0..tokens.len() {
-        if tokens[at].1 != TokenType::Danger {
-            continue;
-        }
-        if at > 0 && tokens[at - 1].0.ends_with(' ') && tokens[at - 1].1 != TokenType::Danger {
-            tokens[at - 1].0.pop();
-            tokens[at].0.insert(0, ' ');
-        }
-        if let Some(next) = tokens.get_mut(at + 1)
-            && next.0.starts_with(' ')
-            && next.1 != TokenType::Danger
-        {
-            next.0.remove(0);
-            tokens[at].0.push(' ');
-        }
-    }
 }
 
 #[cfg(test)]

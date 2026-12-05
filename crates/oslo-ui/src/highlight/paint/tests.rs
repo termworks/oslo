@@ -49,12 +49,12 @@ fn an_escaped_command_is_resolved_without_its_backslash() {
     assert_eq!(kinds(r"\\rm x", &c)[0].0, r"\\rm");
 }
 
-/// `\sudo` still runs the rest of the line as somebody else.
 #[test]
-fn an_escaped_command_keeps_the_danger_colour() {
+fn sudo_resolves_like_an_ordinary_command() {
     let none = |_: &str| false;
     let c = ctx(&none, &none, false);
-    assert_eq!(kinds(r"\sudo rm -rf /", &c)[0].1, TokenType::Danger);
+    assert_eq!(kinds(r"\sudo rm -rf /", &c)[0].1, TokenType::Error);
+    assert_eq!(kinds("sudo rm -rf /", &c)[0].1, TokenType::Error);
 }
 
 #[test]
@@ -200,9 +200,8 @@ fn shown(painted: &str) -> String {
     out
 }
 
-/// Danger padding preserves the source line's cell count.
 #[test]
-fn padding_sudo_does_not_change_a_single_column() {
+fn painting_sudo_preserves_columns_without_danger_padding() {
     let _held = theme::held_at(theme::Depth::Ansi16);
     let no = |_: &str| false;
     for line in [
@@ -212,27 +211,10 @@ fn padding_sudo_does_not_change_a_single_column() {
         "sudo  ls",
         "  sudo ls",
     ] {
-        assert_eq!(
-            shown(&paint(line, &ctx(&no, &no, false))),
-            line,
-            "the painted line must be the line"
-        );
+        assert_eq!(shown(&paint(line, &ctx(&no, &no, false))), line);
     }
-}
-
-/// And it really does widen the field, or the test above would pass on a no-op.
-#[test]
-fn the_red_field_reaches_past_the_word() {
-    let _held = theme::held_at(theme::Depth::Ansi16);
-    let no = |_: &str| false;
-    let mut tokens = classify(&lex("echo a && sudo ls"), &ctx(&no, &no, false));
-    pad_danger(&mut tokens);
-    let danger: Vec<&String> = tokens
-        .iter()
-        .filter(|(_, kind)| *kind == TokenType::Danger)
-        .map(|(text, _)| text)
-        .collect();
-    assert_eq!(danger, vec![" sudo "], "a space of red on each side");
+    let tokens = classify(&lex("echo a && sudo ls"), &ctx(&no, &no, false));
+    assert!(tokens.iter().all(|(_, kind)| *kind != TokenType::Danger));
 }
 
 /// A builtin is answered by the shell, so it resolves on a `$PATH` that does not exist — and a
