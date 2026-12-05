@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.8.7] - 2026-12-05
+
+### <!-- 0 -->⛰️  Features
+
+- Add dynamic overlay and ssh hook
+
 ## [0.8.6] - 2026-12-03
 
 ### <!-- 0 -->⛰️  Features
