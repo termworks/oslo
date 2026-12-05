@@ -88,9 +88,14 @@ local function on_path(program)
   return false
 end
 
-if on_path("pixy") then
+local pixy_bin = oslo.env.get("OSLO_PIXY")
+if pixy_bin == nil or pixy_bin == "" then
+  pixy_bin = on_path("pixy") and "pixy" or nil
+end
+
+if pixy_bin then
   oslo.prompt.left = {
-    command = "pixy",
+    command = pixy_bin,
     args = { "render", "prompt.left", "--target=ansi",
              "--width", "$cols",
              "--set", "status=$status", "--set", "duration_ms=$duration_ms",
@@ -114,7 +119,7 @@ if on_path("pixy") then
   -- due, so nothing could enumerate the cycle. pixy reads the clock now and reports each frame's
   -- hold. It still honours a `frame` that is sent, so an older config keeps working.
   oslo.prompt.right = {
-    command = "pixy",
+    command = pixy_bin,
     args = { "render", "prompt.right", "--target=ansi",
              "--set", "status=$status", "--set", "language=$language",
              "--set", "vimode=$vimode", "--frames-ms", "$frames_ms",
@@ -152,9 +157,9 @@ end
 -- Without pixy, or if it fails or overruns, oslo draws the row itself in `oslo.transcript.style` —
 -- which is what anybody who has not installed pixy gets.
 oslo.transcript.rule = "-"
-if on_path("pixy") then
+if pixy_bin then
   oslo.transcript.command = {
-    command = "pixy",
+    command = pixy_bin,
     args = { "render", "transcript", "--target=ansi",
              "--width", "$cols",
              "--set", "cmd=$command", "--set", "first=$first" },

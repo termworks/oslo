@@ -89,6 +89,24 @@ pub fn cursor_for_cell(
     DisplayMap::new(raw).cursor_for_cell(prompt_cells, cols, target_row, target_col)
 }
 
+/// Screen `(row, col)` inside the prompt block for character offset `cursor` in `plain`.
+pub fn cell_at(
+    prompt: &str,
+    plain: &str,
+    cursor: usize,
+    cols: usize,
+    lead: usize,
+) -> (usize, usize) {
+    let cols = cols.max(1);
+    let prompt_cells = advance_cells(0, prompt, cols);
+    let before: String = plain.chars().take(cursor).collect();
+    let cells = advance_cells(prompt_cells, &before, cols);
+    match cells {
+        0 => (lead, 0),
+        n => (physical_rows(n, cols) - 1 + lead, (n - 1) % cols + 1),
+    }
+}
+
 /// Lay the row out.
 pub fn place(row: &Row) -> Placed {
     let cols = row.cols.max(1);
