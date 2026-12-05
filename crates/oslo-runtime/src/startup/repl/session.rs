@@ -74,6 +74,11 @@ pub(super) fn fire_exit(lua: &LuaEngine, status: i32) {
     // by. Binding tests for that and clears it, so this is tidiness rather than correctness — which
     // is also why nothing here worries about the shell being killed outright.
     crate::lua::api::live::stop_serving();
+    #[cfg(feature = "secrets")]
+    {
+        oslo_base::secrets::agent::stop_local_session();
+        oslo_base::secrets::dynamic::clear();
+    }
 }
 
 /// Leave the history in the state a shell that is not running should leave it.

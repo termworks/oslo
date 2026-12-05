@@ -180,6 +180,10 @@ pub const HOOKS: &[Hook] = &[
         name: "pre-exit",
         answers: true,
     },
+    Hook {
+        name: "on-ssh-secrets",
+        answers: true,
+    },
 ];
 
 /// The moments something on a hot path has to ask about, by index into [`HOOKS`].
@@ -199,18 +203,18 @@ pub use oslo_base::hooks::at;
 /// Never cleared. Removing the last handler leaves the bit set and the lookup then finds an empty
 /// list, which costs a little on a session that attached and detached; clearing it correctly would
 /// mean counting handlers across config reloads, and a wrong count here silently kills the hook.
-struct Watch(std::sync::atomic::AtomicU32);
-static WATCHED: Watch = Watch(std::sync::atomic::AtomicU32::new(0));
+struct Watch(std::sync::atomic::AtomicU64);
+static WATCHED: Watch = Watch(std::sync::atomic::AtomicU64::new(0));
 
 /// Whether anything is attached to the hook at `index`. See the bitset note above.
 pub fn watched(index: usize) -> bool {
-    WATCHED.0.load(std::sync::atomic::Ordering::Relaxed) & (1 << index) != 0
+    WATCHED.0.load(std::sync::atomic::Ordering::Relaxed) & (1u64 << index) != 0
 }
 
 fn mark_watched(index: usize) {
     WATCHED
         .0
-        .fetch_or(1 << index, std::sync::atomic::Ordering::Relaxed);
+        .fetch_or(1u64 << index, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// The canonical name a spelling reaches, and its index.
@@ -308,12 +312,13 @@ mod tests {
             (at::PRE_SECRET_ACCESS, "pre-secret-access"),
             (at::POST_SECRET_ACCESS, "post-secret-access"),
             (at::PRE_EXIT, "pre-exit"),
+            (at::SSH_SECRETS, "on-ssh-secrets"),
         ] {
             assert_eq!(HOOKS[index].name, name, "at::* is out of step with HOOKS");
         }
         assert!(
-            HOOKS.len() <= 32,
-            "the watched bitset is a u32; a 33rd hook needs a wider one"
+            HOOKS.len() <= 64,
+            "the watched bitset is a u64; a 65th hook needs a wider one"
         );
     }
 

@@ -52,11 +52,14 @@ mod defined;
 mod hooks;
 
 use super::util::{ok, put, text};
+use crate::lua::engine::borrow_env;
 use oslo_base::secrets::{self, Store};
 use oslo_base::value::{Table, Value};
+use oslo_shell::env::Environment;
+use std::sync::{Arc, Mutex};
 
 /// Build the `oslo.secret` table.
-pub fn build() -> Value {
+pub fn build(env: &Arc<Mutex<Environment>>) -> Value {
     let mut secret = Table::new();
 
     // oslo.secret.open(name) -> handle, or nil + message
@@ -76,6 +79,86 @@ pub fn build() -> Value {
     // oslo.secret.hooks { pre/unlock = fn, post/lock = fn, unseal_key = fn }
     put(&mut secret, "hooks", |_, args| {
         hooks::configure(&args, allowed().is_some())
+    });
+
+    // oslo.secret.bind(name, { "cmd", "arg", ... }) -> true, or nil + message
+    let env_bind = Arc::clone(env);
+    put(&mut secret, "bind", move |_, args| {
+        if allowed().is_some() {
+            return Ok(vec![
+                Value::Nil,
+                Value::str("oslo.secret.bind: cannot be called while a plugin loads"),
+            ]);
+        }
+        let name = text(&args, 1, "oslo.secret.bind")?;
+        let Some(Value::Table(cmd)) = args.get(1) else {
+            return Ok(vec![
+                Value::Nil,
+                Value::str("oslo.secret.bind: the second argument must be a command list"),
+            ]);
+        };
+        let argv: Vec<String> = cmd
+            .borrow()
+            .sequence()
+            .iter()
+            .filter_map(|word| match word {
+                Value::Str(s) => Some(s.to_string()),
+                _ => None,
+            })
+            .collect();
+        match secrets::dynamic::bind(&name, argv) {
+            Ok(()) => {
+                expose_local_session(&env_bind);
+                ok(Value::Bool(true))
+            }
+            Err(message) => Ok(vec![Value::Nil, Value::str(message)]),
+        }
+    });
+
+    // oslo.secret.inject(name, value) -> true, or nil + message
+    let env_inject = Arc::clone(env);
+    put(&mut secret, "inject", move |_, args| {
+        if allowed().is_some() {
+            return Ok(vec![
+                Value::Nil,
+                Value::str("oslo.secret.inject: cannot be called while a plugin loads"),
+            ]);
+        }
+        let name = text(&args, 1, "oslo.secret.inject")?;
+        let value = text(&args, 2, "oslo.secret.inject")?;
+        oslo_shell::env::scope::sensitive::note(value.as_bytes());
+        match secrets::dynamic::inject(&name, value.into_bytes()) {
+            Ok(()) => {
+                expose_local_session(&env_inject);
+                ok(Value::Bool(true))
+            }
+            Err(message) => Ok(vec![Value::Nil, Value::str(message)]),
+        }
+    });
+
+    // oslo.secret.unbind([name]) -> bool
+    put(&mut secret, "unbind", |_, args| {
+        if allowed().is_some() {
+            return Ok(vec![
+                Value::Nil,
+                Value::str("oslo.secret.unbind: cannot be called while a plugin loads"),
+            ]);
+        }
+        match args.first() {
+            None | Some(Value::Nil) => {
+                secrets::dynamic::clear();
+                ok(Value::Bool(true))
+            }
+            Some(_) => {
+                let name = text(&args, 1, "oslo.secret.unbind")?;
+                ok(Value::Bool(secrets::dynamic::unbind(&name)))
+            }
+        }
+    });
+
+    // oslo.secret.dynamic() -> list of dynamic secret names
+    put(&mut secret, "dynamic", |_, _| {
+        ok(list(&visible(secrets::dynamic::names(), &allowed())))
     });
 
     // oslo.secret.through({argv…}, base64) -> base64, or nil + message
@@ -169,6 +252,21 @@ pub fn build() -> Value {
     }
 
     Value::table(secret)
+}
+
+/// Start the local session secret agent and export `$OSLO_SECRET_SOCK` if none is active.
+fn expose_local_session(env: &Arc<Mutex<Environment>>) {
+    let Ok(mut guard) = borrow_env(env) else {
+        return;
+    };
+    if let Some(existing) = guard.get_var(secrets::remote::ENV_SOCK)
+        && !existing.is_empty()
+    {
+        return;
+    }
+    if let Ok(path) = secrets::agent::ensure_local_session() {
+        guard.set_var(secrets::remote::ENV_SOCK, &path.to_string_lossy(), true);
+    }
 }
 
 /// The store a bare `oslo.secret.X` acts on, held to the same rule as `open`.

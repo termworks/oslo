@@ -7,8 +7,12 @@ use crate::env::origin_now;
 use crate::env::scope::Environment;
 use oslo_base::error::Result;
 use oslo_base::feature;
-use oslo_base::secrets::agent::{AgentGuard, remote_socket_path};
+use oslo_base::hooks;
+use oslo_base::secrets::agent::{AgentGuard, Policy, remote_socket_path};
+use oslo_base::secrets::dynamic::DynamicSecret;
 use oslo_base::secrets::remote::ENV_SOCK;
+use oslo_base::secrets::{Zeroizing, name as secret_name};
+use oslo_base::value::Value;
 
 /// `ssh [OPTIONS] DESTINATION [COMMAND...]`
 pub fn builtin_ssh(env: &mut Environment, args: &[String]) -> Result<i32> {
@@ -37,9 +41,11 @@ pub fn builtin_ssh(env: &mut Environment, args: &[String]) -> Result<i32> {
         &parsed.destination,
         &parsed.host_alias,
     );
-    let Some(policy) = route::match_policy(&settings.ssh.secrets, &target) else {
+    let Some(mut policy) = route::match_policy(&settings.ssh.secrets, &target) else {
         return super::spawn::run_external(&program, args, "ssh");
     };
+
+    apply_ssh_dynamic_hook(&mut policy, &target, &parsed.destination);
 
     let Ok(agent) = AgentGuard::start(policy) else {
         return super::spawn::run_external(&program, args, "ssh");
@@ -84,6 +90,95 @@ fn remote_wrapper(remote_sock: &str, remote_cmd: &[String]) -> String {
               \"${{SHELL:-/bin/sh}}\" -c \"$1\"; _s=$?; rm -f {remote_sock}; exit $_s' \
              _ {quoted}"
         )
+    }
+}
+
+fn apply_ssh_dynamic_hook(policy: &mut Policy, target: &route::Target, destination: &str) {
+    if !hooks::watched(hooks::at::SSH_SECRETS) {
+        return;
+    }
+    let iface_val = target
+        .route
+        .as_ref()
+        .map(|r| Value::str(&r.iface))
+        .unwrap_or(Value::Nil);
+    let direct_val = target
+        .route
+        .as_ref()
+        .map(|r| Value::Bool(r.direct))
+        .unwrap_or(Value::Bool(false));
+    let ctx = hooks::fields(&[
+        ("alias", Value::str(&target.alias)),
+        ("hostname", Value::str(&target.hostname)),
+        ("destination", Value::str(destination)),
+        ("port", Value::int(target.port as i64)),
+        ("iface", iface_val),
+        ("direct", direct_val),
+    ]);
+    let Some(answer) = hooks::answer_hook_with(hooks::at::SSH_SECRETS, vec![ctx]) else {
+        return;
+    };
+    let Value::Table(tbl) = answer else {
+        oslo_base::messages::error(
+            "on-ssh-secrets hook",
+            format!(
+                "expected a table of dynamic secrets, got {}",
+                answer.type_name()
+            ),
+        );
+        return;
+    };
+    for (k, v) in tbl.borrow().pairs() {
+        let Value::Str(name) = k else {
+            continue;
+        };
+        if let Err(e) = secret_name::check(&name) {
+            oslo_base::messages::error("on-ssh-secrets hook", e);
+            continue;
+        }
+        match v {
+            Value::Bool(false) => {
+                policy.overrides.insert(name.to_string(), None);
+            }
+            Value::Str(val) => {
+                policy.overrides.insert(
+                    name.to_string(),
+                    Some(DynamicSecret::Value(Zeroizing::new(
+                        val.as_bytes().to_vec(),
+                    ))),
+                );
+            }
+            Value::Table(cmd) => {
+                let argv: Vec<String> = cmd
+                    .borrow()
+                    .sequence()
+                    .iter()
+                    .filter_map(|w| match w {
+                        Value::Str(s) => Some(s.to_string()),
+                        _ => None,
+                    })
+                    .collect();
+                if argv.is_empty() || argv[0].is_empty() {
+                    oslo_base::messages::error(
+                        "on-ssh-secrets hook",
+                        format!("{name}: command list must not be empty"),
+                    );
+                    continue;
+                }
+                policy
+                    .overrides
+                    .insert(name.to_string(), Some(DynamicSecret::Command(argv)));
+            }
+            other => {
+                oslo_base::messages::error(
+                    "on-ssh-secrets hook",
+                    format!(
+                        "{name}: expected command list, string, or false, got {}",
+                        other.type_name()
+                    ),
+                );
+            }
+        }
     }
 }
 

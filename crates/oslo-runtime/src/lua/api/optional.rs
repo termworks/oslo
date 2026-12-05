@@ -25,7 +25,7 @@ pub fn install(oslo: &mut Table, host: &dyn Host, env: &Arc<Mutex<Environment>>)
     #[cfg(feature = "watch")]
     oslo.set_str("watch", super::watch_service::build());
     #[cfg(feature = "secrets")]
-    oslo.set_str("secret", super::secret::build());
+    oslo.set_str("secret", super::secret::build(env));
     #[cfg(feature = "plugin")]
     oslo.set_str("plugin", crate::plugin::health::build());
 }

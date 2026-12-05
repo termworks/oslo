@@ -99,6 +99,7 @@ pub fn match_policy(cfg: &SshSecrets, target: &Target) -> Option<Policy> {
         return Some(Policy {
             store: rule.store.clone(),
             allow: rule.allow.clone(),
+            ..Policy::default()
         });
     }
 

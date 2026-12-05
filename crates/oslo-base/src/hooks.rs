@@ -102,6 +102,8 @@ pub mod at {
     /// left with. [`ON_EXIT`] is the other side of the same moment: it observes a shell that *is*
     /// leaving, and runs after this one has agreed.
     pub const PRE_EXIT: usize = 31;
+    /// Asked right before SSH starts forwarding secrets; returns a table of dynamic secrets for that host.
+    pub const SSH_SECRETS: usize = 32;
 }
 
 /// The four ways a hook is reached, supplied by whoever can actually run one.
