@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.9.0] - 2026-12-05
+
+### <!-- 0 -->⛰️  Features
+
+- Emit OSC 1334 semantic edit events
+
 ## [0.8.8] - 2026-12-05
 
 ### <!-- 0 -->⛰️  Features

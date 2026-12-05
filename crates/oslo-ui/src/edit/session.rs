@@ -4,6 +4,7 @@
 //! highlighting, hints, completion and history.
 
 use super::buffer::{Buffer, Case};
+use super::events::{Pending, Tracker, Trigger};
 use super::keymap::{Action, action};
 
 use super::screen;
@@ -330,9 +331,7 @@ pub fn read_line(
     let mut out = std::io::stderr();
     let mut drawn = false;
     let mut idle = false;
-    // Whether the next frame has to be built. A key that moved nothing — a cursor already at the
-    // end pressed End again, a refused vi key — used to repaint anyway, and building the frame is
-    // where the hint lookup and the layout pass live. The first frame always draws.
+    let mut tracker = Tracker::new();
     let mut repaint = true;
     // Rendered once up front, then only when an input to it has moved.
     let (mut prompt, mut right) = render();
@@ -376,6 +375,14 @@ pub fn read_line(
             let _ = out.write_all(crate::paint::Frame::new(&frame, synchronized).as_bytes());
             let _ = out.flush();
             at_row = placed.cursor_row;
+            tracker.flush(
+                prompt,
+                &session,
+                &placed,
+                crate::dropdown::terminal_cols(),
+                crate::transcript::lead(),
+                &mut out,
+            );
         }
 
         // **`post-prompt`: the prompt is now on the screen.** Once per line, not once per frame —
@@ -405,6 +412,7 @@ pub fn read_line(
             InputEvent::Resized => Key::Resized,
             InputEvent::Paste(text) => {
                 let _ = session.paste(&text);
+                tracker.record(Trigger::Paste, &session);
                 continue;
             }
             InputEvent::PasteRejected(error) => {
@@ -470,7 +478,12 @@ pub fn read_line(
             }
         };
         match session.apply(key, assist) {
-            Step::Continue { redraw } => repaint = redraw,
+            Step::Continue { redraw } => {
+                repaint = redraw;
+                if redraw {
+                    tracker.record(Trigger::Key(key), &session);
+                }
+            }
             Step::OpenCompletion { backwards } => {
                 if let Some((line, cursor)) = assist.complete(
                     &session.buffer.text(),
@@ -479,6 +492,7 @@ pub fn read_line(
                     &mut keys,
                 ) {
                     session.buffer.set(&line, cursor);
+                    tracker.record(Trigger::Complete, &session);
                 }
             }
             Step::ExpandGlob => {
@@ -526,20 +540,9 @@ pub fn read_line(
                 repaint = true;
             }
             Step::ToggleLanguage => {
-                // **No blank frame here any more.** This used to erase the block and return, and
-                // the caller then rendered the other language's prompt and re-entered — so the
-                // screen held an empty row for however long that render took. With a prompt built
-                // by running another program that is milliseconds, and it read as the whole prompt
-                // flashing dark.
-                //
-                // The cursor still has to come home, because the caller draws from the top of the
-                // block. Writing the *current* frame does that and leaves the row looking exactly
-                // as it did, so there is nothing to see between the two draws.
                 let placed = draw(prompt, right, &session, assist, true);
                 let frame = screen::redraw(at_row, &placed.text, into_at(&placed));
                 let _ = out.write_all(crate::paint::Frame::new(&frame, synchronized).as_bytes());
-                // Up to the first row of the block and to column one, which is where the caller's
-                // next draw begins counting from.
                 if placed.cursor_row > 0 {
                     let _ = out.write_all(format!("\x1b[{}A", placed.cursor_row).as_bytes());
                 }
@@ -551,17 +554,13 @@ pub fn read_line(
                 };
             }
             Step::ClearScreen => {
-                // Home the cursor and clear, then fall through to a normal redraw from row 0.
                 let _ = out.write_all(b"\x1b[H\x1b[2J");
                 at_row = 0;
-                // **Said out loud, because this is the one blank screen oslo does not have to guess
-                // about.** The block that redraws below opens with `transcript::lead()` blank rows,
-                // and without this it opened with one — putting the prompt on row two of a screen
-                // that was just cleared to get it to row one.
                 crate::transcript::blanked();
+                tracker.record_signal(Pending::Clear);
             }
-            // Every way out of the loop draws one last frame and leaves. See `ending::leave`.
             step @ (Step::Accept { .. } | Step::Interrupted | Step::Eof) => {
+                Tracker::emit_now(&mut out, &Pending::Accept);
                 return ending::leave(
                     step,
                     &mut session,

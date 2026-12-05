@@ -8,6 +8,7 @@
 
 pub mod buffer;
 pub mod display;
+pub mod events;
 pub mod keymap;
 pub mod layout;
 pub mod object;
