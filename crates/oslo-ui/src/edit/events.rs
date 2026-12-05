@@ -72,7 +72,14 @@ pub enum Pending {
         b: String,
     },
     Clear,
-    Accept,
+    Accept {
+        line_len: usize,
+    },
+    Interrupt,
+    CommandEnd {
+        status: i32,
+        duration_ms: u64,
+    },
 }
 
 /// Snapshot of buffer and cursor screen position before one edit step.
@@ -141,6 +148,20 @@ impl Tracker {
             let _ = out.write_all(seq.as_bytes());
             let _ = out.flush();
         }
+    }
+
+    pub fn emit_command_end(status: i32, duration_ms: u64) {
+        if !enabled() {
+            return;
+        }
+        let mut out = std::io::stdout().lock();
+        Self::emit_now(
+            &mut out,
+            &Pending::CommandEnd {
+                status,
+                duration_ms,
+            },
+        );
     }
 
     pub fn flush(
@@ -345,7 +366,18 @@ pub fn classify(
 fn encode_simple(pending: &Pending) -> Option<String> {
     match pending {
         Pending::Clear => Some("\x1b]1334;event;edit;{\"action\":\"clear\"}\x1b\\".to_string()),
-        Pending::Accept => Some("\x1b]1334;event;edit;{\"action\":\"accept\"}\x1b\\".to_string()),
+        Pending::Accept { line_len } => Some(format!(
+            "\x1b]1334;event;edit;{{\"action\":\"accept\",\"line_len\":{line_len}}}\x1b\\"
+        )),
+        Pending::Interrupt => {
+            Some("\x1b]1334;event;edit;{\"action\":\"interrupt\"}\x1b\\".to_string())
+        }
+        Pending::CommandEnd {
+            status,
+            duration_ms,
+        } => Some(format!(
+            "\x1b]1334;event;edit;{{\"action\":\"command_end\",\"status\":{status},\"duration_ms\":{duration_ms}}}\x1b\\"
+        )),
         _ => None,
     }
 }
@@ -448,7 +480,16 @@ pub fn encode_osc(
             json_escape(b)
         ),
         Pending::Clear => "{\"action\":\"clear\"}".to_string(),
-        Pending::Accept => "{\"action\":\"accept\"}".to_string(),
+        Pending::Accept { line_len } => {
+            format!("{{\"action\":\"accept\",\"line_len\":{line_len}}}")
+        }
+        Pending::Interrupt => "{\"action\":\"interrupt\"}".to_string(),
+        Pending::CommandEnd {
+            status,
+            duration_ms,
+        } => format!(
+            "{{\"action\":\"command_end\",\"status\":{status},\"duration_ms\":{duration_ms}}}"
+        ),
     };
     format!("\x1b]1334;event;edit;{body}\x1b\\")
 }

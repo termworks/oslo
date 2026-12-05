@@ -557,10 +557,15 @@ pub fn read_line(
                 let _ = out.write_all(b"\x1b[H\x1b[2J");
                 at_row = 0;
                 crate::transcript::blanked();
-                tracker.record_signal(Pending::Clear);
+                Tracker::emit_now(&mut out, &Pending::Clear);
             }
             step @ (Step::Accept { .. } | Step::Interrupted | Step::Eof) => {
-                Tracker::emit_now(&mut out, &Pending::Accept);
+                if matches!(step, Step::Accept { .. }) {
+                    let line_len = session.buffer.text().chars().count();
+                    Tracker::emit_now(&mut out, &Pending::Accept { line_len });
+                } else if matches!(step, Step::Interrupted) {
+                    Tracker::emit_now(&mut out, &Pending::Interrupt);
+                }
                 return ending::leave(
                     step,
                     &mut session,
