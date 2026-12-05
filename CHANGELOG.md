@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.8.8] - 2026-12-05
+
+### <!-- 0 -->⛰️  Features
+
+- Add secret shell builtin
+
 ## [0.8.7] - 2026-12-05
 
 ### <!-- 0 -->⛰️  Features
