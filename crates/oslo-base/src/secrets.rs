@@ -57,6 +57,7 @@ pub mod cipher;
 pub mod conf;
 pub mod crypto;
 pub mod dumpable;
+pub mod dynamic;
 pub mod hooked;
 pub mod key;
 pub mod name;
@@ -222,6 +223,11 @@ impl Store {
 
     /// Read one local secret value without consulting any forwarded host socket.
     pub fn get_local(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+        if !self.name.starts_with(PLUGIN)
+            && let Some(value) = dynamic::get(name, self.timeout)?
+        {
+            return Ok(Some(value));
+        }
         if let Some(why) = self.unreachable_here() {
             return Err(why);
         }
@@ -249,9 +255,8 @@ impl Store {
         Err(self.missing(name))
     }
 
-    /// Every name kept here, sorted. Tombstones are not names anybody has, and nor is a file that is
-    /// not a regular one or whose header is damaged.
-    pub fn names(&self) -> Vec<String> {
+    /// Local secret names kept on disk or registered dynamically, without remote lookup.
+    pub fn names_local(&self) -> Vec<String> {
         let mut names: Vec<String> = sync::every_name(self)
             .into_iter()
             .filter(|name| {
@@ -261,6 +266,21 @@ impl Store {
                     .is_some_and(|kept| !kept.stamp.deleted)
             })
             .collect();
+        if !self.name.starts_with(PLUGIN) {
+            for name in dynamic::names() {
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+            names.sort();
+        }
+        names
+    }
+
+    /// Every name kept here, sorted. Tombstones are not names anybody has, and nor is a file that is
+    /// not a regular one or whose header is damaged.
+    pub fn names(&self) -> Vec<String> {
+        let mut names = self.names_local();
         if !self.name.starts_with(PLUGIN)
             && let Ok(extra) = remote::list(&self.name)
         {

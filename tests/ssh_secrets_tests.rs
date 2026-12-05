@@ -57,6 +57,7 @@ fn agent_serves_scoped_secrets_and_cli_reads_transparently() {
     let policy = Policy {
         store: None,
         allow: vec!["gh-*".to_string()],
+        ..Policy::default()
     };
     let agent = AgentGuard::start_at(sock_path.clone(), policy).unwrap();
     assert!(remote::ping_at(agent.path()));
@@ -257,4 +258,83 @@ fn agent_propagates_host_decrypt_errors_instead_of_not_found() {
             None => std::env::remove_var("XDG_STATE_HOME"),
         }
     }
+}
+
+#[test]
+fn lua_dynamic_secrets_bind_inject_and_subprocess_socket() {
+    let _env_lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    oslo_base::secrets::dynamic::clear();
+    oslo_base::secrets::agent::stop_local_session();
+
+    let env = Arc::new(Mutex::new(Environment::new()));
+    {
+        let mut g = env.lock().unwrap();
+        g.unset_var(remote::ENV_SOCK);
+    }
+    let lua = LuaEngine::new().unwrap();
+    lua.setup_bindings(Arc::clone(&env)).unwrap();
+    lua.eval_script(
+        r#"
+        assert(oslo.secret.bind("machine-pass", { "/bin/sh", "-c", "printf 'core-secret'" }))
+        assert(oslo.secret.inject("session-tok", "ephemeral-42"))
+        assert(oslo.secret.get("machine-pass") == "core-secret")
+        assert(oslo.secret.get("session-tok") == "ephemeral-42")
+        local dyn = oslo.secret.dynamic()
+        assert(#dyn == 2)
+        assert(oslo.secret.unbind("session-tok"))
+        assert(oslo.secret.get("session-tok") == nil)
+        "#,
+    )
+    .unwrap();
+
+    let sock = env
+        .lock()
+        .unwrap()
+        .get_var(remote::ENV_SOCK)
+        .expect("local session OSLO_SECRET_SOCK should be exported")
+        .to_string();
+
+    let remote_dir = tempfile::tempdir().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_oslo"))
+        .args(["secret", "get", "machine-pass"])
+        .env("XDG_DATA_HOME", remote_dir.path().join("data"))
+        .env("XDG_STATE_HOME", remote_dir.path().join("state"))
+        .env(remote::ENV_SOCK, &sock)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.stdout, b"core-secret");
+
+    // Rebinding dynamically updates what child processes see immediately.
+    lua.eval_script(
+        r#"assert(oslo.secret.bind("machine-pass", { "/bin/sh", "-c", "printf 'gate-secret'" }))"#,
+    )
+    .unwrap();
+    let out2 = Command::new(env!("CARGO_BIN_EXE_oslo"))
+        .args(["secret", "get", "machine-pass"])
+        .env("XDG_DATA_HOME", remote_dir.path().join("data"))
+        .env("XDG_STATE_HOME", remote_dir.path().join("state"))
+        .env(remote::ENV_SOCK, &sock)
+        .output()
+        .unwrap();
+    assert!(out2.status.success());
+    assert_eq!(out2.stdout, b"gate-secret");
+
+    // Registering oslo.on.ssh_secrets succeeds and sets the watched bit.
+    lua.eval_script(
+        r#"
+        oslo.on.ssh_secrets(function(ctx)
+          return { ["machine-pass"] = { "/bin/sh", "-c", "printf '%s' " .. ctx.alias } }
+        end)
+        "#,
+    )
+    .unwrap();
+    assert!(oslo_base::hooks::watched(oslo_base::hooks::at::SSH_SECRETS));
+
+    oslo_base::secrets::agent::stop_local_session();
+    oslo_base::secrets::dynamic::clear();
 }

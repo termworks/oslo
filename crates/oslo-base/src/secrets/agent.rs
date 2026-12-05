@@ -1,5 +1,6 @@
 //! Host-side read-only secret agent served over a per-connection Unix socket.
 
+use super::dynamic::{self, DynamicSecret};
 use super::remote::{
     OP_GET, OP_LIST, OP_PING, STATUS_ERROR, STATUS_NOT_FOUND, STATUS_OK, encode_list, read_frame,
     take_str, write_frame,
@@ -7,6 +8,7 @@ use super::remote::{
 use super::{PLUGIN, Store};
 use crate::glob::ShellPattern;
 use crate::wire;
+use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -20,6 +22,8 @@ const MAX_CONNS: usize = 8;
 
 /// Tracks active agent socket paths in this process to prevent self-looping.
 static ACTIVE: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+/// Optional local session agent exposing dynamic secrets to child subprocesses.
+static LOCAL_SESSION: Mutex<Option<AgentGuard>> = Mutex::new(None);
 
 /// Access scope enforced by a forwarded secret agent.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -28,6 +32,29 @@ pub struct Policy {
     pub store: Option<String>,
     /// Secret name glob patterns allowed; empty permits every name in the store.
     pub allow: Vec<String>,
+    /// Per-session dynamic secret overrides (`None` hides the name for this session).
+    pub overrides: BTreeMap<String, Option<DynamicSecret>>,
+}
+
+/// Start (or reuse) the local shell session agent so child processes can read dynamic secrets.
+pub fn ensure_local_session() -> Result<PathBuf, String> {
+    let mut slot = LOCAL_SESSION
+        .lock()
+        .map_err(|_| "local secret agent lock poisoned".to_string())?;
+    if let Some(guard) = slot.as_ref() {
+        return Ok(guard.path().to_path_buf());
+    }
+    let guard = AgentGuard::start(Policy::default())?;
+    let path = guard.path().to_path_buf();
+    *slot = Some(guard);
+    Ok(path)
+}
+
+/// Stop and unlink the local session agent if running.
+pub fn stop_local_session() {
+    if let Ok(mut slot) = LOCAL_SESSION.lock() {
+        slot.take();
+    }
 }
 
 impl Policy {
@@ -196,11 +223,21 @@ fn dispatch(req: &[u8], policy: &Policy) -> Zeroizing<Vec<u8>> {
                 Ok(s) => s,
                 Err(msg) => return err_reply(STATUS_ERROR, &msg),
             };
-            let names: Vec<String> = store
-                .names()
+            let mut names: Vec<String> = store
+                .names_local()
                 .into_iter()
-                .filter(|n| policy.permits(n))
+                .filter(|n| match policy.overrides.get(n) {
+                    Some(None) => false,
+                    Some(Some(_)) => true,
+                    None => policy.permits(n),
+                })
                 .collect();
+            for (name, val) in &policy.overrides {
+                if val.is_some() && !names.contains(name) {
+                    names.push(name.clone());
+                }
+            }
+            names.sort();
             match encode_list(&names) {
                 Ok(buf) => Zeroizing::new(buf),
                 Err(msg) => err_reply(STATUS_ERROR, &msg),
@@ -210,13 +247,27 @@ fn dispatch(req: &[u8], policy: &Policy) -> Zeroizing<Vec<u8>> {
             let (Ok(requested), Ok(name)) = (take_str(&mut rest), take_str(&mut rest)) else {
                 return err_reply(STATUS_ERROR, "bad get request");
             };
-            if !policy.permits(name) {
-                return err_reply(STATUS_NOT_FOUND, "not allowed");
-            }
             let store = match resolve_store(requested, policy) {
                 Ok(s) => s,
                 Err(msg) => return err_reply(STATUS_ERROR, &msg),
             };
+            if let Some(overridden) = policy.overrides.get(name) {
+                return match overridden {
+                    None => err_reply(STATUS_NOT_FOUND, "not allowed"),
+                    Some(secret) => match dynamic::resolve(secret, store.timeout) {
+                        Ok(value) => {
+                            let mut out = Zeroizing::new(Vec::with_capacity(1 + value.len()));
+                            out.push(STATUS_OK);
+                            out.extend_from_slice(&value);
+                            out
+                        }
+                        Err(msg) => err_reply(STATUS_ERROR, &msg),
+                    },
+                };
+            }
+            if !policy.permits(name) {
+                return err_reply(STATUS_NOT_FOUND, "not allowed");
+            }
             match store.get_local(name) {
                 Ok(Some(value)) => {
                     let mut out = Zeroizing::new(Vec::with_capacity(1 + value.len()));

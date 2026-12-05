@@ -796,6 +796,23 @@ Passing `false` for a field clears it (`oslo.secret.hooks { pre = false }`), and
 `oslo.secret.hooks(nil)` clears all three. `oslo.on.pre_secret_access` can also veto access by
 returning `false`, and `oslo.on.post_secret_access` receives `ok = "true"|"false"` even on error.
 
+## Dynamic in-memory secrets (overlay on top of the store)
+
+In addition to encrypted `.sealed` files on disk, Lua can register dynamic in-memory secrets that sit on top of the normal store without writing anything to disk:
+
+```lua
+-- Lazy command binding (runs on demand; zero plaintext held in RAM at rest)
+oslo.secret.bind("machine-pass", { "besa", "pw", "get", "--local", "devices/core/bresilla" })
+
+-- Ephemeral in-RAM value (zeroized on unbind or shell exit)
+oslo.secret.inject("session-token", value)
+
+oslo.secret.dynamic()       -- sorted list of dynamic secret names
+oslo.secret.unbind("name")  -- remove one (or nil to clear all)
+```
+
+Binding or injecting a dynamic secret starts a private local session socket (`$OSLO_SECRET_SOCK` when none is already set) so child processes (`oslo secret get`, `oslo secret run`, `oslo secret list`) resolve them alongside normal store secrets.
+
 ## Forwarding secrets over SSH
 
 When both ends run oslo, the `ssh` builtin can automatically expose a read-only, scoped Unix socket
@@ -808,6 +825,14 @@ oslo.ssh.secrets.hosts = { "*.netbird" }
 oslo.ssh.secrets.rules = {
   { iface = "netbird0", host = "core.*", direct = true, store = "work", allow = { "gh-*" } },
 }
+
+-- Per-connection dynamic overrides using the SSH-verified target host:
+oslo.on.ssh_secrets(function(ctx)
+  local host = ctx.alias:match("^([^.]+)")
+  return {
+    ["machine-pass"] = { "besa", "pw", "get", "--local", "devices/" .. host .. "/bresilla" },
+  }
+end)
 ```
 
 **Fail closed.** Setting `enabled = true` with no `rules`, `ifaces`, or `hosts` forwards nothing
