@@ -375,14 +375,9 @@ pub fn read_line(
             let _ = out.write_all(crate::paint::Frame::new(&frame, synchronized).as_bytes());
             let _ = out.flush();
             at_row = placed.cursor_row;
-            tracker.flush(
-                prompt,
-                &session,
-                &placed,
-                crate::dropdown::terminal_cols(),
-                crate::transcript::lead(),
-                &mut out,
-            );
+            let cols = crate::dropdown::terminal_cols();
+            let lead = crate::transcript::lead();
+            tracker.flush(prompt, &session, &placed, cols, lead, assist, &mut out);
         }
 
         // **`post-prompt`: the prompt is now on the screen.** Once per line, not once per frame —
@@ -558,6 +553,7 @@ pub fn read_line(
                 at_row = 0;
                 crate::transcript::blanked();
                 Tracker::emit_now(&mut out, &Pending::Clear);
+                tracker.clear_semantic();
             }
             step @ (Step::Accept { .. } | Step::Interrupted | Step::Eof) => {
                 if matches!(step, Step::Accept { .. }) {
@@ -566,6 +562,7 @@ pub fn read_line(
                 } else if matches!(step, Step::Interrupted) {
                     Tracker::emit_now(&mut out, &Pending::Interrupt);
                 }
+                tracker.clear_semantic();
                 return ending::leave(
                     step,
                     &mut session,

@@ -1,9 +1,15 @@
 //! Semantic line-editor events emitted via OSC 1334 for external visualizers (e.g. hexe + pixy).
 
 use super::keymap::{Action, action};
-use super::layout::{self, Placed};
-use super::session::{Key, Session};
+use super::layout::Placed;
+use super::semantic::EnvContext;
+use super::session::{Assist, Key, Session};
 use std::io::Write;
+
+#[path = "events_semantic.rs"]
+mod semantic_emit;
+use semantic_emit::{SemanticEmitted, encode_simple, truncate};
+pub use semantic_emit::{encode_env_context, encode_osc};
 
 const MAX_TEXT: usize = 256;
 
@@ -79,6 +85,8 @@ pub enum Pending {
     CommandEnd {
         status: i32,
         duration_ms: u64,
+        elevated: bool,
+        danger: bool,
     },
 }
 
@@ -96,6 +104,7 @@ pub struct Tracker {
     active: bool,
     before: Before,
     pending: Option<Pending>,
+    semantic: SemanticEmitted,
 }
 
 impl Default for Tracker {
@@ -110,7 +119,12 @@ impl Tracker {
             active: enabled(),
             before: Before::default(),
             pending: None,
+            semantic: SemanticEmitted::default(),
         }
+    }
+
+    pub fn clear_semantic(&mut self) {
+        self.semantic = SemanticEmitted::default();
     }
 
     pub fn note_drawn(&mut self, session: &Session, placed: &Placed) {
@@ -151,6 +165,10 @@ impl Tracker {
     }
 
     pub fn emit_command_end(status: i32, duration_ms: u64) {
+        Self::emit_command_end_ex(status, duration_ms, false, false);
+    }
+
+    pub fn emit_command_end_ex(status: i32, duration_ms: u64, elevated: bool, danger: bool) {
         if !enabled() {
             return;
         }
@@ -160,10 +178,25 @@ impl Tracker {
             &Pending::CommandEnd {
                 status,
                 duration_ms,
+                elevated,
+                danger,
             },
         );
     }
 
+    pub fn emit_env_context(ctx: &EnvContext) {
+        semantic_emit::emit_env_context(ctx);
+    }
+
+    pub fn emit_direnv(state: &str, dir: &str) {
+        semantic_emit::emit_direnv(state, dir);
+    }
+
+    pub fn emit_jobs(running: usize, stopped: usize) {
+        semantic_emit::emit_jobs(running, stopped);
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub fn flush(
         &mut self,
         prompt: &str,
@@ -171,17 +204,29 @@ impl Tracker {
         placed: &Placed,
         cols: usize,
         lead: usize,
+        assist: &mut dyn Assist,
         out: &mut impl Write,
     ) {
         if !self.active {
             return;
         }
+        let text = session.buffer.text();
+        let cursor = session.buffer.cursor();
+        let mut is_space = false;
         if let Some(pending) = self.pending.take() {
-            let text = session.buffer.text();
+            is_space = matches!(pending, Pending::Space { .. });
             let seq = encode_osc(prompt, &text, placed, cols, lead, &pending);
             let _ = out.write_all(seq.as_bytes());
-            let _ = out.flush();
         }
+        if let Some(analysis) = assist.semantic_snapshot(&text, cursor, is_space) {
+            let sem_seq = self
+                .semantic
+                .diff_and_encode(prompt, &text, placed, cols, lead, &analysis);
+            if !sem_seq.is_empty() {
+                let _ = out.write_all(sem_seq.as_bytes());
+            }
+        }
+        let _ = out.flush();
         self.note_drawn(session, placed);
     }
 }
@@ -363,137 +408,6 @@ pub fn classify(
     None
 }
 
-fn encode_simple(pending: &Pending) -> Option<String> {
-    match pending {
-        Pending::Clear => Some("\x1b]1334;event;edit;{\"action\":\"clear\"}\x1b\\".to_string()),
-        Pending::Accept { line_len } => Some(format!(
-            "\x1b]1334;event;edit;{{\"action\":\"accept\",\"line_len\":{line_len}}}\x1b\\"
-        )),
-        Pending::Interrupt => {
-            Some("\x1b]1334;event;edit;{\"action\":\"interrupt\"}\x1b\\".to_string())
-        }
-        Pending::CommandEnd {
-            status,
-            duration_ms,
-        } => Some(format!(
-            "\x1b]1334;event;edit;{{\"action\":\"command_end\",\"status\":{status},\"duration_ms\":{duration_ms}}}\x1b\\"
-        )),
-        _ => None,
-    }
-}
-
-/// Encode `pending` as `\x1b]1334;event;edit;{...}\x1b\\` with cursor-relative coordinates.
-pub fn encode_osc(
-    prompt: &str,
-    plain_after: &str,
-    placed: &Placed,
-    cols: usize,
-    lead: usize,
-    pending: &Pending,
-) -> String {
-    let cur_row = placed.cursor_row as i32;
-    let cur_col = placed.cursor_col as i32;
-    let body = match pending {
-        Pending::Type { ch } => format!("{{\"action\":\"type\",\"ch\":\"{}\"}}", json_escape(ch)),
-        Pending::Space { word_len } => {
-            format!("{{\"action\":\"space\",\"word_len\":{word_len}}}")
-        }
-        Pending::Move {
-            from_row,
-            from_col,
-            dir,
-        } => {
-            let dx = *from_col as i32 - cur_col;
-            let dy = *from_row as i32 - cur_row;
-            format!("{{\"action\":\"move\",\"from_dx\":{dx},\"from_dy\":{dy},\"dir\":{dir}}}")
-        }
-        Pending::Jump { from_row, from_col } => {
-            let dx = *from_col as i32 - cur_col;
-            let dy = *from_row as i32 - cur_row;
-            let wrapped = *from_row != placed.cursor_row;
-            format!(
-                "{{\"action\":\"jump\",\"from_dx\":{dx},\"from_dy\":{dy},\"wrapped\":{wrapped}}}"
-            )
-        }
-        Pending::Complete { start_cursor, text } => {
-            let (sr, sc) = layout::cell_at(prompt, plain_after, *start_cursor, cols, lead);
-            let dx = sc as i32 - cur_col;
-            let dy = sr as i32 - cur_row;
-            let len = text.chars().count();
-            format!(
-                "{{\"action\":\"complete\",\"from_dx\":{dx},\"from_dy\":{dy},\"len\":{len},\"text\":\"{}\"}}",
-                json_escape(text)
-            )
-        }
-        Pending::Backspace { ch } => format!(
-            "{{\"action\":\"backspace\",\"ch\":\"{}\"}}",
-            json_escape(ch)
-        ),
-        Pending::Delete { ch } => {
-            format!("{{\"action\":\"delete\",\"ch\":\"{}\"}}", json_escape(ch))
-        }
-        Pending::Cut {
-            from_row,
-            from_col,
-            text,
-        } => {
-            let dx = *from_col as i32 - cur_col;
-            let dy = *from_row as i32 - cur_row;
-            let len = text.chars().count();
-            format!(
-                "{{\"action\":\"cut\",\"from_dx\":{dx},\"from_dy\":{dy},\"len\":{len},\"text\":\"{}\"}}",
-                json_escape(text)
-            )
-        }
-        Pending::Yank {
-            start_cursor,
-            text,
-            source,
-        } => {
-            let (sr, sc) = layout::cell_at(prompt, plain_after, *start_cursor, cols, lead);
-            let dx = sc as i32 - cur_col;
-            let dy = sr as i32 - cur_row;
-            let len = text.chars().count();
-            format!(
-                "{{\"action\":\"yank\",\"from_dx\":{dx},\"from_dy\":{dy},\"len\":{len},\"source\":\"{source}\",\"text\":\"{}\"}}",
-                json_escape(text)
-            )
-        }
-        Pending::History {
-            dir,
-            prefix,
-            old_text,
-            new_text,
-        } => {
-            let (sr, sc) = layout::cell_at(prompt, plain_after, 0, cols, lead);
-            let dx = sc as i32 - cur_col;
-            let dy = sr as i32 - cur_row;
-            format!(
-                "{{\"action\":\"history\",\"dir\":{dir},\"prefix\":{prefix},\"start_dx\":{dx},\"start_dy\":{dy},\"old\":\"{}\",\"new\":\"{}\"}}",
-                json_escape(old_text),
-                json_escape(new_text)
-            )
-        }
-        Pending::Transpose { a, b } => format!(
-            "{{\"action\":\"transpose\",\"a\":\"{}\",\"b\":\"{}\"}}",
-            json_escape(a),
-            json_escape(b)
-        ),
-        Pending::Clear => "{\"action\":\"clear\"}".to_string(),
-        Pending::Accept { line_len } => {
-            format!("{{\"action\":\"accept\",\"line_len\":{line_len}}}")
-        }
-        Pending::Interrupt => "{\"action\":\"interrupt\"}".to_string(),
-        Pending::CommandEnd {
-            status,
-            duration_ms,
-        } => format!(
-            "{{\"action\":\"command_end\",\"status\":{status},\"duration_ms\":{duration_ms}}}"
-        ),
-    };
-    format!("\x1b]1334;event;edit;{body}\x1b\\")
-}
-
 fn preceding_non_ws(chars: &[char], cursor: usize) -> usize {
     let mut n = 0;
     let mut i = cursor.min(chars.len());
@@ -549,26 +463,6 @@ fn swapped_pair(before: &[char], after: &[char]) -> (String, String) {
         .map(|c| c.to_string())
         .unwrap_or_default();
     (a, b)
-}
-
-fn truncate(s: &str) -> String {
-    s.chars().take(MAX_TEXT).collect()
-}
-
-fn json_escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => out.push(' '),
-            c => out.push(c),
-        }
-    }
-    out
 }
 
 #[cfg(test)]

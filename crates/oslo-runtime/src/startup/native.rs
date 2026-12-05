@@ -38,6 +38,8 @@ pub struct ShellAssist<'a> {
     /// A list rather than one name because Shift+Tab needs the terminal to report a modifier and
     /// Ctrl+Space does not. See `TOGGLE_KEYS` for which cost each one carries.
     toggle: Vec<String>,
+    /// Current git branch (or `"HEAD"` when detached), cached once per prompt.
+    git_branch: Option<String>,
 }
 
 impl<'a> ShellAssist<'a> {
@@ -47,6 +49,7 @@ impl<'a> ShellAssist<'a> {
         prompt_cols: usize,
         toggle: Vec<String>,
     ) -> ShellAssist<'a> {
+        let git_branch = oslo_ui::git::head().map(|h| h.branch.unwrap_or_else(|| "HEAD".into()));
         ShellAssist {
             helper,
             prompt_cols,
@@ -55,6 +58,7 @@ impl<'a> ShellAssist<'a> {
             composing: None,
             recalled: None,
             toggle,
+            git_branch,
         }
     }
 
@@ -64,6 +68,7 @@ impl<'a> ShellAssist<'a> {
         self.back = 0;
         self.composing = None;
         self.recalled = None;
+        self.git_branch = oslo_ui::git::head().map(|h| h.branch.unwrap_or_else(|| "HEAD".into()));
     }
 }
 
@@ -553,6 +558,16 @@ impl Assist for ShellAssist<'_> {
 
     fn history_newest(&mut self) -> Option<String> {
         recall::newest(&mut self.back, &mut self.composing)
+    }
+
+    fn semantic_snapshot(
+        &mut self,
+        line: &str,
+        cursor: usize,
+        check_word: bool,
+    ) -> Option<oslo_ui::edit::semantic::LineAnalysis> {
+        let helper = self.helper?;
+        Some(helper.analyze_semantic(line, cursor, check_word, self.git_branch.as_deref()))
     }
 }
 

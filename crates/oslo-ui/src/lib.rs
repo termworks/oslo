@@ -180,6 +180,56 @@ impl OsloHelper {
         highlight::paint(line, &ctx)
     }
 
+    /// Analyze a shell line for semantic OSC 1334 feedback events.
+    pub fn analyze_semantic(
+        &self,
+        line: &str,
+        cursor: usize,
+        check_word: bool,
+        git_branch: Option<&str>,
+    ) -> edit::semantic::LineAnalysis {
+        if line.is_empty() || prompt::language().is_some_and(|language| language == "lua") {
+            return edit::semantic::LineAnalysis::default();
+        }
+        let Ok(env) = self.env.lock() else {
+            return edit::semantic::LineAnalysis::default();
+        };
+        let path = env.var("PATH").unwrap_or_default().to_string();
+        let home = env.var("HOME").map(str::to_string);
+        let is_builtin = |name: &str| env.is_builtin(name);
+        let is_function = |name: &str| env.is_function(name) || env.alias(name).is_some();
+        let alias_value = |name: &str| env.alias(name).map(str::to_string);
+        let is_macro = |name: &str| oslo_base::vocab::kind_of(name) == Some("macro");
+        let suggest_extra = |word: &str| {
+            let mut extras = env.builtin_names();
+            extras.extend(env.aliases().keys().cloned());
+            extras.extend(env.functions().keys().cloned());
+            edit::semantic::closest_command(word, &path, &extras)
+        };
+        let home_ref = home.as_deref();
+        let path_exists = |raw: &str| edit::semantic::path_exists_on_disk(raw, home_ref);
+        let path_nonempty_file =
+            |raw: &str| edit::semantic::is_existing_nonempty_file(raw, home_ref);
+        let ctx = highlight::Context {
+            path: &path,
+            is_builtin: &is_builtin,
+            is_function: &is_function,
+            check_paths: false,
+        };
+        let hooks = edit::semantic::AnalyzeHooks {
+            ctx: &ctx,
+            git_branch,
+            home: home_ref,
+            check_word,
+            alias_value: &alias_value,
+            is_macro: &is_macro,
+            suggest_extra: &suggest_extra,
+            path_exists: &path_exists,
+            path_nonempty_file: &path_nonempty_file,
+        };
+        edit::semantic::analyze(line, cursor, &hooks)
+    }
+
     /// Whether this line's command is one whose past arguments are worthless to offer back.
     ///
     /// See [`settings::Suggest::skip_history`]. Judged on the first word alone, which is the
