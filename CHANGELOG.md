@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.9.1] - 2026-12-05
+
+### <!-- 0 -->⛰️  Features
+
+- Emit lifecycle and exit spark events
+
 ## [0.9.0] - 2026-12-05
 
 ### <!-- 0 -->⛰️  Features
