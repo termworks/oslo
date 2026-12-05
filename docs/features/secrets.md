@@ -798,7 +798,22 @@ returning `false`, and `oslo.on.post_secret_access` receives `ok = "true"|"false
 
 ## Dynamic in-memory secrets (overlay on top of the store)
 
-In addition to encrypted `.sealed` files on disk, Lua can register dynamic in-memory secrets that sit on top of the normal store without writing anything to disk:
+In addition to encrypted `.sealed` files on disk, you can register temporary RAM-only or lazy-command secrets directly from the shell prompt (via the `secret` builtin) or from Lua. They sit on top of the normal store without writing anything to disk and are wiped on `unbind` or shell exit:
+
+```sh
+# Prompt for a temporary RAM-only password (masked), or pipe it in:
+secret temp sudo-pass
+besa pw get devices/gate/bresilla | secret temp sudo-pass
+
+# Lazy command binding (runs on demand; zero plaintext held in RAM at rest):
+secret bind machine-pass -- besa pw get --local devices/core/bresilla
+
+secret list                 # list active dynamic secret names
+secret get sudo-pass        # print a secret (dynamic, store, or forwarded)
+secret unbind sudo-pass     # remove one (or `secret unbind` to clear all)
+```
+
+From Lua:
 
 ```lua
 -- Lazy command binding (runs on demand; zero plaintext held in RAM at rest)
@@ -811,7 +826,7 @@ oslo.secret.dynamic()       -- sorted list of dynamic secret names
 oslo.secret.unbind("name")  -- remove one (or nil to clear all)
 ```
 
-Binding or injecting a dynamic secret starts a private local session socket (`$OSLO_SECRET_SOCK` when none is already set) so child processes (`oslo secret get`, `oslo secret run`, `oslo secret list`) resolve them alongside normal store secrets.
+Binding or injecting a dynamic secret starts a private local session socket (`$OSLO_SECRET_SOCK` when none is already set) so child processes (`oslo secret get`, `oslo secret run`, `oslo secret list`) resolve them alongside normal store secrets. When SSH secret forwarding (`oslo.ssh.secrets`) matches a host, temporary and dynamic secrets are forwarded automatically over the same read-only session socket and become visible on the remote side via `oslo secret get` or `secret get`.
 
 ## Forwarding secrets over SSH
 

@@ -57,7 +57,13 @@ pub(super) fn run_program(invocation: &Invocation, script: &str, frame: Option<&
 
     let status = run_streamed(&mut env, script);
     // R6.5: every way out of a script converges here, so the EXIT trap fires on each of them.
-    std::process::exit(run_exit_trap(&mut env, status));
+    let code = run_exit_trap(&mut env, status);
+    #[cfg(feature = "secrets")]
+    {
+        oslo_base::secrets::agent::stop_local_session();
+        oslo_base::secrets::dynamic::clear();
+    }
+    std::process::exit(code);
 }
 
 /// Run a program: whole if it parses, a command at a time if it does not.

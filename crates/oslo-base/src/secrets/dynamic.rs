@@ -21,56 +21,70 @@ pub fn bind(secret_name: &str, argv: Vec<String>) -> Result<(), String> {
     if argv.is_empty() || argv[0].is_empty() {
         return Err("dynamic secret command must not be empty".to_string());
     }
-    let mut reg = REGISTRY
-        .lock()
-        .map_err(|_| "dynamic secrets lock poisoned".to_string())?;
-    reg.insert(secret_name.to_string(), DynamicSecret::Command(argv));
-    Ok(())
+    crate::forksafe::guarded(|| {
+        let mut reg = REGISTRY
+            .lock()
+            .map_err(|_| "dynamic secrets lock poisoned".to_string())?;
+        reg.insert(secret_name.to_string(), DynamicSecret::Command(argv));
+        Ok(())
+    })
 }
 
 /// Inject an ephemeral in-memory secret value under `name` (zeroized on removal/exit).
 pub fn inject(secret_name: &str, value: Vec<u8>) -> Result<(), String> {
     name::check(secret_name)?;
-    let mut reg = REGISTRY
-        .lock()
-        .map_err(|_| "dynamic secrets lock poisoned".to_string())?;
-    reg.insert(
-        secret_name.to_string(),
-        DynamicSecret::Value(Zeroizing::new(value)),
-    );
-    Ok(())
+    crate::forksafe::guarded(|| {
+        let mut reg = REGISTRY
+            .lock()
+            .map_err(|_| "dynamic secrets lock poisoned".to_string())?;
+        reg.insert(
+            secret_name.to_string(),
+            DynamicSecret::Value(Zeroizing::new(value)),
+        );
+        Ok(())
+    })
 }
 
 /// Remove one dynamic secret by name.
 pub fn unbind(secret_name: &str) -> bool {
-    REGISTRY
-        .lock()
-        .map(|mut reg| reg.remove(secret_name).is_some())
-        .unwrap_or(false)
+    crate::forksafe::guarded(|| {
+        REGISTRY
+            .lock()
+            .map(|mut reg| reg.remove(secret_name).is_some())
+            .unwrap_or(false)
+    })
 }
 
 /// Clear all dynamic secrets.
 pub fn clear() {
-    if let Ok(mut reg) = REGISTRY.lock() {
-        reg.clear();
-    }
+    crate::forksafe::guarded(|| {
+        if let Ok(mut reg) = REGISTRY.lock() {
+            reg.clear();
+        }
+    });
 }
 
 /// Sorted names of all registered dynamic secrets.
 pub fn names() -> Vec<String> {
-    REGISTRY
-        .lock()
-        .map(|reg| reg.keys().cloned().collect())
-        .unwrap_or_default()
+    crate::forksafe::guarded(|| {
+        REGISTRY
+            .lock()
+            .map(|reg| reg.keys().cloned().collect())
+            .unwrap_or_default()
+    })
 }
 
 /// Resolve a dynamic secret from the global overlay if registered.
 pub fn get(secret_name: &str, timeout: Duration) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
-    let entry = REGISTRY
-        .lock()
-        .map_err(|_| "dynamic secrets lock poisoned".to_string())?
-        .get(secret_name)
-        .cloned();
+    let entry = crate::forksafe::guarded(|| {
+        Ok::<_, String>(
+            REGISTRY
+                .lock()
+                .map_err(|_| "dynamic secrets lock poisoned".to_string())?
+                .get(secret_name)
+                .cloned(),
+        )
+    })?;
     match entry {
         Some(secret) => resolve(&secret, timeout).map(Some),
         None => Ok(None),

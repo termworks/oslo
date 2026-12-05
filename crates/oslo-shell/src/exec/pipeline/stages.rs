@@ -26,7 +26,8 @@ pub(super) fn run_byte_stages(env: &mut Environment, pipeline: &Pipeline) -> Res
 
     let num_cmds = pipeline.commands.len();
     // `shopt -s lastpipe` with job control off keeps the last stage in this shell.
-    let last_here = crate::env::builtins::shopt::on("lastpipe") && !env.monitor();
+    let last_here = (crate::env::builtins::shopt::on("lastpipe") && !env.monitor())
+        || is_inprocess_secret_sink(env, &pipeline.commands[num_cmds - 1]);
     let forked = if last_here { num_cmds - 1 } else { num_cmds };
     let mut pipes = Vec::new();
     for _ in 0..num_cmds - 1 {
@@ -89,6 +90,11 @@ pub(super) fn run_byte_stages(env: &mut Environment, pipeline: &Pipeline) -> Res
         }
     }
 
+    // The pipeline is the foreground job now, so it owns the terminal until it is done.
+    if let Some(pgid) = pgid {
+        job::give_terminal_to(pgid);
+    }
+
     let last = if last_here {
         Some(run_last_here(env, &pipeline.commands[num_cmds - 1], pipes))
     } else {
@@ -98,11 +104,6 @@ pub(super) fn run_byte_stages(env: &mut Environment, pipeline: &Pipeline) -> Res
         }
         None
     };
-
-    // The pipeline is the foreground job now, so it owns the terminal until it is done.
-    if let Some(pgid) = pgid {
-        job::give_terminal_to(pgid);
-    }
 
     // Every stage's status is kept, so `false | true` leaves a trace for `PIPESTATUS` and
     // `pipefail` to read.
@@ -183,6 +184,30 @@ fn run_last_here(
         }
     }
     result
+}
+
+/// Keep a final `secret` builtin stage in-process so piped values populate this shell's overlay.
+#[cfg(feature = "secrets")]
+fn is_inprocess_secret_sink(env: &Environment, cmd: &Command) -> bool {
+    let Command::Simple(simple) = cmd else {
+        return false;
+    };
+    let Some(first) = simple.words.first() else {
+        return false;
+    };
+    let name: Option<String> = first
+        .parts
+        .iter()
+        .map(super::structured::constant_part)
+        .collect();
+    matches!(name.as_deref(), Some("secret"))
+        && env.get_function("secret").is_none()
+        && env.is_builtin("secret")
+}
+
+#[cfg(not(feature = "secrets"))]
+fn is_inprocess_secret_sink(_env: &Environment, _cmd: &Command) -> bool {
+    false
 }
 
 /// The status a pipeline reports, given what each of its stages returned.

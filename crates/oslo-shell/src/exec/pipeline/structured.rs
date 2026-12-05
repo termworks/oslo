@@ -19,6 +19,8 @@ mod stream;
 mod vsink;
 use capture::{Upstream, capture, read_standard_input, too_large};
 use handover::{Printed, byte_suffix_at, hand_over, runnable_here};
+#[cfg(feature = "secrets")]
+pub(in crate::exec::pipeline) use refusal::constant as constant_part;
 pub(super) use refusal::refuse_redirected_middle;
 use refusal::refuse_unknown_column;
 

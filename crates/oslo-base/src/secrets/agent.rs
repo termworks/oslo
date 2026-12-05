@@ -41,7 +41,10 @@ pub fn ensure_local_session() -> Result<PathBuf, String> {
     let mut slot = LOCAL_SESSION
         .lock()
         .map_err(|_| "local secret agent lock poisoned".to_string())?;
-    if let Some(guard) = slot.as_ref() {
+    let pid = std::process::id();
+    if let Some(guard) = slot.as_ref()
+        && guard.owner_pid == pid
+    {
         return Ok(guard.path().to_path_buf());
     }
     let guard = AgentGuard::start(Policy::default())?;
@@ -71,6 +74,7 @@ impl Policy {
 
 /// Running host secret agent; shuts down and unlinks its socket on drop.
 pub struct AgentGuard {
+    owner_pid: u32,
     path: PathBuf,
     stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -97,9 +101,11 @@ impl AgentGuard {
             UnixListener::bind(&path).map_err(|e| format!("bind {}: {e}", path.display()))?;
         let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
 
-        if let Ok(mut list) = ACTIVE.lock() {
-            list.push(path.clone());
-        }
+        crate::forksafe::guarded(|| {
+            if let Ok(mut list) = ACTIVE.lock() {
+                list.push(path.clone());
+            }
+        });
 
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
@@ -109,6 +115,7 @@ impl AgentGuard {
             .map_err(|e| format!("spawn secret agent: {e}"))?;
 
         Ok(Self {
+            owner_pid: std::process::id(),
             path,
             stop,
             thread: Some(thread),
@@ -123,23 +130,30 @@ impl AgentGuard {
 
 impl Drop for AgentGuard {
     fn drop(&mut self) {
+        if self.owner_pid != std::process::id() {
+            return;
+        }
         self.stop.store(true, Ordering::SeqCst);
         let _ = UnixStream::connect(&self.path);
         if let Some(handle) = self.thread.take() {
             let _ = handle.join();
         }
         let _ = std::fs::remove_file(&self.path);
-        if let Ok(mut list) = ACTIVE.lock() {
-            list.retain(|p| p != &self.path);
-        }
+        crate::forksafe::guarded(|| {
+            if let Ok(mut list) = ACTIVE.lock() {
+                list.retain(|p| p != &self.path);
+            }
+        });
     }
 }
 
 pub(crate) fn is_self_socket(path: &Path) -> bool {
-    ACTIVE
-        .lock()
-        .map(|list| list.iter().any(|p| p == path))
-        .unwrap_or(false)
+    crate::forksafe::guarded(|| {
+        ACTIVE
+            .lock()
+            .map(|list| list.iter().any(|p| p == path))
+            .unwrap_or(false)
+    })
 }
 
 /// Generate a unique remote `/tmp` socket path for OpenSSH `-R` forwarding.

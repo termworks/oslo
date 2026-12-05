@@ -54,6 +54,8 @@ mod process;
 mod remove;
 #[cfg(feature = "scratch")]
 mod scratch;
+#[cfg(feature = "secrets")]
+mod secret;
 pub(crate) mod shopt;
 pub(crate) mod spawn;
 #[cfg(feature = "secrets")]
@@ -177,6 +179,8 @@ pub fn register_default_builtins(env: &mut Environment) {
     // else it hands over to the program. See `make.rs`.
     #[cfg(feature = "make")]
     env.register_custom_builtin("make", builtin_make);
+    #[cfg(feature = "secrets")]
+    env.register_custom_builtin("secret", secret::builtin_secret);
     #[cfg(feature = "secrets")]
     env.register_custom_builtin("ssh", ssh::builtin_ssh);
     env.register_custom_builtin("eval", builtin_eval);
@@ -331,5 +335,7 @@ mod tests {
                 "{name} has no implementation in the registry"
             );
         }
+        #[cfg(feature = "secrets")]
+        assert!(env.is_builtin("secret"), "secret is not registered");
     }
 }

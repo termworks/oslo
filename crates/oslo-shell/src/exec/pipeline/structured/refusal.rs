@@ -169,7 +169,7 @@ pub(super) fn refuse_unknown_column(env: &Environment, pipeline: &Pipeline) -> O
 ///
 /// A variable, a substitution or an arithmetic expansion is genuinely unknowable here and still
 /// answers `None`.
-pub(super) fn constant(part: &WordPart) -> Option<String> {
+pub(in crate::exec::pipeline) fn constant(part: &WordPart) -> Option<String> {
     match part {
         WordPart::Literal(text) | WordPart::SingleQuoted(text) | WordPart::Escaped(text) => {
             Some(text.clone())
