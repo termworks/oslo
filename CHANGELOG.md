@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.9.3] - 2026-12-05
+
+### <!-- 1 -->🐛 Bug Fixes
+
+- Stop coloring sudo as danger
+
 ## [0.9.2] - 2026-12-05
 
 ### <!-- 0 -->⛰️  Features
