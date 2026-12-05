@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.9.2] - 2026-12-05
+
+### <!-- 0 -->⛰️  Features
+
+- Emit semantic cmd and env cues
+
 ## [0.9.1] - 2026-12-05
 
 ### <!-- 0 -->⛰️  Features
