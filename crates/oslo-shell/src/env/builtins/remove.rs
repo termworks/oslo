@@ -84,12 +84,16 @@ pub fn builtin_rm(env: &mut Environment, args: &[String]) -> Result<i32> {
 
     let mode = mode_for(env, &options);
     let mut status = 0;
+    let mut trashed_count: usize = 0;
+    let mut destroyed_count: usize = 0;
     let mut denied = Vec::new();
     for operand in operands {
         // The name's real bytes: `rm b*` over `bad\xffname` must reach that file.
         let real = oslo_base::lossless::to_os(operand);
         match remove_operand(Path::new(&real), operand, &options, &mode, &origin) {
-            Removal::Gone => {}
+            Removal::Gone => destroyed_count += 1,
+            Removal::Trashed => trashed_count += 1,
+            Removal::Skipped => {}
             Removal::Failed => status = 1,
             Removal::Denied => {
                 status = 1;
@@ -99,6 +103,18 @@ pub fn builtin_rm(env: &mut Environment, args: &[String]) -> Result<i32> {
             // the next one is as likely to be the big tree as the one that was interrupted.
             Removal::Interrupted => return Ok(130),
         }
+    }
+    if at_a_prompt(env) && (trashed_count > 0 || destroyed_count > 0) {
+        let kind = if destroyed_count > 0 {
+            "destroy"
+        } else {
+            "trash"
+        };
+        let count = trashed_count + destroyed_count;
+        oslo_ui::edit::events::Tracker::emit_raw(
+            "cmd",
+            &format!("{{\"action\":\"trash\",\"mode\":\"{kind}\",\"count\":{count}}}"),
+        );
     }
     // At a prompt, what permission kept back can go with `sudo` — asked once, after the rest.
     if !denied.is_empty()
@@ -113,6 +129,8 @@ pub fn builtin_rm(env: &mut Environment, args: &[String]) -> Result<i32> {
 /// What one operand came to.
 enum Removal {
     Gone,
+    Trashed,
+    Skipped,
     Failed,
     /// Failed, and at least one of the failures was "Permission denied".
     Denied,
@@ -178,7 +196,7 @@ fn remove_operand(
         Ok(meta) => meta,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             if options.force {
-                return Removal::Gone;
+                return Removal::Skipped;
             }
             eprintln!(
                 "{origin}rm: cannot remove {}: No such file or directory",
@@ -253,14 +271,14 @@ fn trashed(
             &format!("remove {} '{shown}'", walk::describe(meta)),
         )
     {
-        return Some(Removal::Gone);
+        return Some(Removal::Skipped);
     }
     match trash.take(path, shown, meta.is_dir())? {
         Ok(moved) => {
             if options.verbose {
                 println!("moved '{shown}' to '{}'", moved.display());
             }
-            Some(Removal::Gone)
+            Some(Removal::Trashed)
         }
         Err(e) => {
             // **Not a fallback to destroying it.** The whole point of the trash is that a

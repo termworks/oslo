@@ -153,7 +153,7 @@ fn long_form(job: &Job, marker: char, long: bool) -> String {
 }
 
 /// `fg [jobspec]` — bring a job to the foreground and wait for it.
-pub fn builtin_fg(_env: &mut Environment, args: &[String]) -> Result<i32> {
+pub fn builtin_fg(env: &mut Environment, args: &[String]) -> Result<i32> {
     let Some(id) = one_job(&args[1..], "fg")? else {
         return Ok(1);
     };
@@ -161,12 +161,18 @@ pub fn builtin_fg(_env: &mut Environment, args: &[String]) -> Result<i32> {
     // shell writes would interleave with the job's own output.
     if let Some(command) = with_jobs(|jobs| jobs.get(id).map(|j| j.command.clone())) {
         println!("{}", command);
+        if env.interactive() {
+            oslo_ui::edit::events::Tracker::emit_raw(
+                "job",
+                "{\"action\":\"stash\",\"kind\":\"fg\"}",
+            );
+        }
     }
     Ok(foreground_job(id).unwrap_or(NO_SUCH_JOB))
 }
 
 /// `bg [jobspec …]` — continue stopped jobs in the background.
-pub fn builtin_bg(_env: &mut Environment, args: &[String]) -> Result<i32> {
+pub fn builtin_bg(env: &mut Environment, args: &[String]) -> Result<i32> {
     if !job_control_active() {
         eprintln!("{}bg: no job control", origin_now());
         return Ok(1);
@@ -189,6 +195,9 @@ pub fn builtin_bg(_env: &mut Environment, args: &[String]) -> Result<i32> {
             println!("{}", line);
         }
         continue_in_background(id);
+    }
+    if env.interactive() {
+        oslo_ui::edit::events::Tracker::emit_raw("job", "{\"action\":\"stash\",\"kind\":\"bg\"}");
     }
     Ok(0)
 }

@@ -321,6 +321,9 @@ pub fn run_repl(login: bool, no_rc: bool, no_profile: bool) -> ! {
                     continue;
                 };
                 let text = answered.text;
+                if text != entered {
+                    oslo_ui::edit::events::Tracker::emit_raw("cmd", "{\"action\":\"rewrite\"}");
+                }
                 // **The veto joins the leading space rather than running beside it.** Every sink
                 // below already asks this one flag, so a hook declining to be recorded is the same
                 // condition by a second route — and cannot reach a sink the space does not, or miss
@@ -559,6 +562,9 @@ pub fn run_repl(login: bool, no_rc: bool, no_profile: bool) -> ! {
                 oslo_ui::prompt::hold::command_ended(last_status);
                 // And whether it left the screen blank, which decides the next prompt's spacing.
                 oslo_ui::transcript::ran(&text);
+                if last_status == 0 && oslo_ui::transcript::clears_the_screen(&text) {
+                    oslo_ui::edit::events::Tracker::emit_raw("edit", "{\"action\":\"clear\"}");
+                }
             }
         }
     }

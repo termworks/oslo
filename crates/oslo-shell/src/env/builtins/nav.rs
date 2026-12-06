@@ -138,10 +138,14 @@ fn change_directory(env: &mut Environment, path: PathBuf) -> Result<i32> {
     if std::env::current_dir().is_ok_and(|current| current == path) {
         return Ok(0);
     }
-    crate::env::builtins::builtin_cd(
+    let res = crate::env::builtins::builtin_cd(
         env,
         &["cd".to_string(), path.to_string_lossy().into_owned()],
-    )
+    );
+    if matches!(res, Ok(0)) && env.interactive() {
+        oslo_ui::edit::events::Tracker::emit_raw("env", "{\"action\":\"nav\",\"kind\":\"jump\"}");
+    }
+    res
 }
 
 /// The viewport a browser is given when `oslo.builtin.nav` leaves the size at zero.

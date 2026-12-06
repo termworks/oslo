@@ -62,12 +62,27 @@ pub fn builtin_keep(env: &mut Environment, args: &[String]) -> Result<i32> {
     let (text, status) = mirror(reader, child);
 
     match oslo_base::capture::store(&oslo_base::track::session::id(), &text) {
-        Ok(true) => eprintln!(
-            "keep: over {} MiB of output, kept the last {} MiB",
-            oslo_base::capture::MAX / (1024 * 1024),
-            oslo_base::capture::MAX / (1024 * 1024)
-        ),
-        Ok(false) => {}
+        Ok(true) => {
+            eprintln!(
+                "keep: over {} MiB of output, kept the last {} MiB",
+                oslo_base::capture::MAX / (1024 * 1024),
+                oslo_base::capture::MAX / (1024 * 1024)
+            );
+            if env.interactive() {
+                oslo_ui::edit::events::Tracker::emit_raw(
+                    "env",
+                    "{\"action\":\"mark\",\"kind\":\"keep\"}",
+                );
+            }
+        }
+        Ok(false) => {
+            if env.interactive() {
+                oslo_ui::edit::events::Tracker::emit_raw(
+                    "env",
+                    "{\"action\":\"mark\",\"kind\":\"keep\"}",
+                );
+            }
+        }
         Err(e) => eprintln!("keep: {e}"),
     }
     Ok(status)

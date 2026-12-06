@@ -71,6 +71,7 @@ pub fn builtin_ssh(env: &mut Environment, args: &[String]) -> Result<i32> {
     argv.push(parsed.destination.clone());
     argv.push(remote_wrapper(&remote_sock, &parsed.remote_cmd));
 
+    oslo_ui::edit::events::Tracker::emit_raw("env", "{\"action\":\"ssh\",\"secrets\":true}");
     super::spawn::run_external(&program, &argv, "ssh")
 }
 

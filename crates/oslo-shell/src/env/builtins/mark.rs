@@ -37,7 +37,7 @@ pub fn builtin_mark(env: &mut Environment, args: &[String]) -> Result<i32> {
             Ok(0)
         }
         Some("-d" | "--delete") => match args.get(1) {
-            Some(name) => remove(name),
+            Some(name) => remove(env, name),
             None => {
                 eprintln!("{}mark: -d takes the name of a mark", origin_now());
                 Ok(2)
@@ -80,6 +80,7 @@ fn toggle(env: &mut Environment, chosen: Option<&str>) -> Result<i32> {
             return match dirs::unmark(&existing).and_then(|_| dirs::mark(name, &here)) {
                 Ok(()) => {
                     println!("marked @{name} (was @{existing})");
+                    emit_mark(env, "set");
                     Ok(0)
                 }
                 Err(problem) => {
@@ -91,6 +92,7 @@ fn toggle(env: &mut Environment, chosen: Option<&str>) -> Result<i32> {
         return match dirs::unmark(&existing) {
             Ok(_) => {
                 println!("unmarked @{existing}");
+                emit_mark(env, "unset");
                 Ok(0)
             }
             Err(problem) => {
@@ -127,6 +129,7 @@ fn toggle(env: &mut Environment, chosen: Option<&str>) -> Result<i32> {
     match dirs::mark(&name, &here) {
         Ok(()) => {
             println!("marked @{name}");
+            emit_mark(env, "set");
             Ok(0)
         }
         Err(problem) => {
@@ -136,10 +139,11 @@ fn toggle(env: &mut Environment, chosen: Option<&str>) -> Result<i32> {
     }
 }
 
-fn remove(name: &str) -> Result<i32> {
+fn remove(env: &Environment, name: &str) -> Result<i32> {
     match dirs::unmark(name) {
         Ok(true) => {
             println!("unmarked @{name}");
+            emit_mark(env, "unset");
             Ok(0)
         }
         Ok(false) => {
@@ -161,6 +165,15 @@ fn remove(name: &str) -> Result<i32> {
 
 /// Every name and where it goes, the declared ones included — `@name` reaches both, so a listing
 /// that showed only the marked half would be answering a narrower question than the sigil does.
+fn emit_mark(env: &Environment, kind: &str) {
+    if env.interactive() {
+        oslo_ui::edit::events::Tracker::emit_raw(
+            "env",
+            &format!("{{\"action\":\"mark\",\"kind\":\"{kind}\"}}"),
+        );
+    }
+}
+
 fn list() {
     let all = dirs::named_dirs();
     let width = all.iter().map(|(name, _)| name.len()).max().unwrap_or(0);

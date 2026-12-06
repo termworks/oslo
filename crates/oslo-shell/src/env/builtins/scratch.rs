@@ -92,11 +92,20 @@ fn kill(names: &[String]) -> i32 {
         return 2;
     }
     let mut status = 0;
+    let mut killed = false;
     for name in names {
         if let Err(err) = enter::kill(name) {
             eprintln!("{}scratch: {err}", origin_now());
             status = 1;
+        } else {
+            killed = true;
         }
+    }
+    if killed && std::io::IsTerminal::is_terminal(&std::io::stdout()) {
+        oslo_ui::edit::events::Tracker::emit_raw(
+            "env",
+            "{\"action\":\"scratch\",\"kind\":\"kill\"}",
+        );
     }
     status
 }
@@ -111,7 +120,15 @@ fn enter_named(key: &str, name: &str) -> i32 {
 
 fn report(outcome: std::io::Result<enter::Went>) -> i32 {
     match outcome {
-        Ok(_) => 0,
+        Ok(_) => {
+            if std::io::IsTerminal::is_terminal(&std::io::stdout()) {
+                oslo_ui::edit::events::Tracker::emit_raw(
+                    "env",
+                    "{\"action\":\"scratch\",\"kind\":\"enter\"}",
+                );
+            }
+            0
+        }
         Err(err) => {
             eprintln!("{}scratch: {err}", origin_now());
             1
