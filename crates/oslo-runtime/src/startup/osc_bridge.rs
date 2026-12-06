@@ -42,6 +42,21 @@ pub(crate) fn on_hook(index: usize, fields: &[(&str, &str)]) {
             let body = format!("{{\"action\":\"idle\",\"seconds\":{seconds}}}");
             Tracker::emit_raw("env", &body);
         }
+        at::HISTORY_OPEN => {
+            Tracker::emit_raw("edit", "{\"action\":\"finder\",\"state\":\"open\"}");
+        }
+        at::HISTORY_CLOSE if field(fields, "chosen") != "true" => {
+            Tracker::emit_raw("edit", "{\"action\":\"finder\",\"state\":\"cancel\"}");
+        }
+        at::COMPLETION_START if field(fields, "count").parse::<usize>().unwrap_or(0) > 1 => {
+            Tracker::emit_raw("edit", "{\"action\":\"menu\",\"state\":\"open\"}");
+        }
+        at::COMPLETION_CANCEL => {
+            Tracker::emit_raw("edit", "{\"action\":\"menu\",\"state\":\"cancel\"}");
+        }
+        at::JOB_STATE if field(fields, "to") == "stopped" => {
+            Tracker::emit_raw("job", "{\"action\":\"stash\",\"kind\":\"suspend\"}");
+        }
         _ => {}
     }
 }

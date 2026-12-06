@@ -192,7 +192,7 @@ pub fn ran(command: &str) {
     }
 }
 
-fn clears_the_screen(command: &str) -> bool {
+pub fn clears_the_screen(command: &str) -> bool {
     let words: Vec<&str> = command.split_whitespace().collect();
     matches!(
         words.as_slice(),

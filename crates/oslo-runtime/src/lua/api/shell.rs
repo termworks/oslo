@@ -219,6 +219,7 @@ fn user_events(on: &mut Table, registry: &Registry) {
     put(on, "emit", move |_, args| {
         let name = event_name(args.first(), "oslo.on.emit")?;
         let payload = args.get(1).cloned().unwrap_or(Value::Nil);
+        crate::startup::osc_bridge::on_user_emit(&name, &payload);
         let mut ran = 0;
         for handler in handlers(&for_emit, &format!("user:{name}")) {
             // The name as the second argument, so one handler can serve several events — the same

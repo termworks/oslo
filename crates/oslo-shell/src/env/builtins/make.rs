@@ -42,7 +42,22 @@ pub fn builtin_make(env: &mut Environment, args: &[String]) -> Result<i32> {
     let exe = oslo_base::exe::path();
     let mut argv = vec!["oslo".to_string(), "make".to_string()];
     argv.extend(args.iter().skip(1).cloned());
-    super::spawn::run_external(&exe, &argv, "make")
+    let has_recipe = args.iter().skip(1).any(|a| !a.starts_with('-'));
+    if has_recipe {
+        oslo_ui::edit::events::Tracker::emit_raw(
+            "cmd",
+            "{\"action\":\"make\",\"phase\":\"start\"}",
+        );
+    }
+    let res = super::spawn::run_external(&exe, &argv, "make");
+    if has_recipe {
+        let ok = matches!(res, Ok(0));
+        oslo_ui::edit::events::Tracker::emit_raw(
+            "cmd",
+            &format!("{{\"action\":\"make\",\"phase\":\"done\",\"ok\":{ok}}}"),
+        );
+    }
+    res
 }
 
 /// The `.make.lua` for the working directory, if there is one.

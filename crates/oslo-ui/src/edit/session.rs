@@ -554,10 +554,10 @@ pub fn read_line(
                 };
             }
             Step::ClearScreen => {
+                Tracker::emit_now(&mut out, &Pending::Clear);
                 let _ = out.write_all(b"\x1b[H\x1b[2J");
                 at_row = 0;
                 crate::transcript::blanked();
-                Tracker::emit_now(&mut out, &Pending::Clear);
                 tracker.clear_semantic();
             }
             step @ (Step::Accept { .. } | Step::Interrupted | Step::Eof) => {
