@@ -22,14 +22,11 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-/// Frames in hand for one prompt, and when playback started.
 pub(super) struct Strip {
-    /// Each frame and how long it holds. A frame with no cadence of its own ends the strip.
     frames: Vec<(String, Duration)>,
     began: Instant,
-    /// How far ahead the tool was asked to draw. Past this the data underneath — a branch, a
-    /// status — could have moved, so the strip is re-asked for rather than looped forever.
     horizon: Duration,
+    sig: Vec<String>,
 }
 
 impl Strip {
@@ -77,21 +74,24 @@ pub(super) fn parse_strip(out: &str, horizon: Duration) -> Option<Strip> {
         frames,
         began: Instant::now(),
         horizon,
+        sig: Vec::new(),
     })
 }
 
-/// Take what the tool printed: a filmstrip becomes frames to play and the first of them is drawn;
-/// anything else is the prompt itself, exactly as before.
-pub(super) fn absorb(key: &str, out: String, horizon: Option<Duration>) -> String {
+pub(super) fn absorb(
+    key: &str,
+    out: String,
+    horizon: Option<Duration>,
+    sig: Vec<String>,
+) -> String {
     if let Some(horizon) = horizon
-        && let Some(strip) = parse_strip(&out, horizon)
+        && let Some(mut strip) = parse_strip(&out, horizon)
     {
+        strip.sig = sig;
         let text = strip.due().unwrap_or_default().to_string();
         if let Ok(mut held) = strips().lock() {
             held.insert(key.to_string(), strip);
         }
-        // Remembered too, so the fallbacks that reach for the last good answer -- a run that
-        // overran, a tool that died -- find a prompt rather than a page of JSON.
         remember(key, text.clone());
         return text;
     }
@@ -99,16 +99,18 @@ pub(super) fn absorb(key: &str, out: String, horizon: Option<Duration>) -> Strin
     out
 }
 
-/// Strips being played, one per prompt.
 pub(super) fn strips() -> &'static Mutex<HashMap<String, Strip>> {
     static STRIPS: OnceLock<Mutex<HashMap<String, Strip>>> = OnceLock::new();
     STRIPS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// The frame due now from this prompt's strip, if one is still playing.
-pub(super) fn playing(key: &str) -> Option<String> {
+pub(super) fn playing(key: &str, sig: &[String]) -> Option<String> {
     let held = strips().lock().ok()?;
-    held.get(key)?.due().map(str::to_string)
+    let strip = held.get(key)?;
+    if strip.sig != sig {
+        return None;
+    }
+    strip.due().map(str::to_string)
 }
 
 #[cfg(test)]
@@ -145,6 +147,7 @@ mod tests {
             frames: frames.clone(),
             began: Instant::now() - Duration::from_millis(250),
             horizon: Duration::from_millis(1000),
+            sig: Vec::new(),
         };
         assert_eq!(
             strip.due(),
@@ -156,6 +159,7 @@ mod tests {
             frames: frames.clone(),
             began: Instant::now() - Duration::from_millis(150),
             horizon: Duration::from_millis(1000),
+            sig: Vec::new(),
         };
         assert_eq!(mid.due(), Some("b"), "150ms in is the second frame");
 
@@ -165,6 +169,7 @@ mod tests {
             frames,
             began: Instant::now() - Duration::from_millis(1200),
             horizon: Duration::from_millis(1000),
+            sig: Vec::new(),
         };
         assert_eq!(spent.due(), None, "past its horizon a strip is spent");
     }

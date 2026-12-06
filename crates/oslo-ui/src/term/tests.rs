@@ -9,6 +9,8 @@ use super::*;
 fn line_mode_has_balanced_bracketed_paste_controls() {
     assert_eq!(BRACKETED_PASTE_ENABLE, b"\x1b[?2004h");
     assert_eq!(BRACKETED_PASTE_DISABLE, b"\x1b[?2004l");
+    assert_eq!(FOCUS_EVENTS_ENABLE, b"\x1b[?1004h");
+    assert_eq!(FOCUS_EVENTS_DISABLE, b"\x1b[?1004l");
 }
 
 #[test]

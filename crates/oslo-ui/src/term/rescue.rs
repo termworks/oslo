@@ -126,6 +126,7 @@ fn give_it_back() {
     }
     if saved.bracketed_paste {
         sequence.extend_from_slice(super::BRACKETED_PASTE_DISABLE);
+        sequence.extend_from_slice(super::FOCUS_EVENTS_DISABLE);
     }
     // The cursor comes back on either way; the alternate screen is left as well when it was entered.
     sequence.extend_from_slice(match saved.alternate {

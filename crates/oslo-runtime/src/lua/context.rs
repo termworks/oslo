@@ -15,7 +15,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 /// The facts a prompt is drawn from.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Context {
     /// Exit status of the command before this prompt.
     pub status: i32,
@@ -39,12 +39,34 @@ pub struct Context {
     pub jobs: usize,
     /// Whether this is the continuation of an unfinished command.
     pub continuation: bool,
+    /// Whether this terminal pane or window currently has focus.
+    pub focused: bool,
     /// The command that is *about to run*, when there is one.
     ///
     /// `None` at a prompt, since nothing is running. Set while a command is in flight, which is
     /// what makes `oslo.prompt.title` able to name it — a tab reading `cargo` is worth more than
     /// one reading the directory you started it from.
     pub command: Option<String>,
+}
+
+impl Default for Context {
+    fn default() -> Self {
+        Self {
+            status: 0,
+            duration_ms: None,
+            cwd: String::new(),
+            branch: None,
+            user: String::new(),
+            host: String::new(),
+            language: String::new(),
+            vimode: None,
+            cols: 0,
+            jobs: 0,
+            continuation: false,
+            focused: true,
+            command: None,
+        }
+    }
 }
 
 impl Context {
@@ -80,6 +102,7 @@ impl Context {
         t.set_str("cols", Value::int(self.cols as i64));
         t.set_str("jobs", Value::int(self.jobs as i64));
         t.set_str("continuation", Value::Bool(self.continuation));
+        t.set_str("focused", Value::Bool(self.focused));
         t.set(
             Value::str("command"),
             match &self.command {
@@ -143,6 +166,7 @@ mod tests {
             cols: 120,
             jobs: 2,
             continuation: false,
+            focused: false,
             command: Some("cargo build".to_string()),
         };
         let t = table_of(&ctx);
@@ -158,6 +182,7 @@ mod tests {
         assert_eq!(int(&t, "cols"), Some(120));
         assert_eq!(int(&t, "jobs"), Some(2));
         assert_eq!(boolean(&t, "continuation"), Some(false));
+        assert_eq!(boolean(&t, "focused"), Some(false));
     }
 
     /// What is not known is `nil`, not an empty string: a segment testing `if ctx.branch then`

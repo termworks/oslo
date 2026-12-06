@@ -426,10 +426,12 @@ pub fn read_line(
             // and had no way to hear it. An observer: the focus has already changed somewhere oslo
             // does not control, so there is nothing for a handler to refuse.
             InputEvent::Focus(focused) => {
+                let changed = crate::prompt::set_focused(focused);
                 oslo_base::hooks::fire_at_here(
                     oslo_base::hooks::at::FOCUS_CHANGE,
                     &[("focused", if focused { "1" } else { "" })],
                 );
+                repaint = changed;
                 continue;
             }
             // A prompt rebuilt itself behind the editor. `repaint` is already true and the
