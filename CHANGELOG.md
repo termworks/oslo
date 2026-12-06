@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.9.7] - 2026-12-06
+
+### <!-- 0 -->⛰️  Features
+
+- Emit focus_wake prompt event
+
 ## [0.9.6] - 2026-12-06
 
 ### <!-- 0 -->⛰️  Features
