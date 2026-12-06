@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.9.4] - 2026-12-06
+
+### <!-- 0 -->⛰️  Features
+
+- Emit mode pair glob and hook cues
+
 ## [0.9.3] - 2026-12-05
 
 ### <!-- 1 -->🐛 Bug Fixes
