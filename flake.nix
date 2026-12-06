@@ -88,6 +88,14 @@
               ];
               stripAllList = [ "bin" ];
 
+              preBuild = ''
+                if [ -n "''${CARGO_BUILD_RUSTFLAGS:-}" ]; then
+                  export CARGO_BUILD_RUSTFLAGS="$CARGO_BUILD_RUSTFLAGS -C link-arg=-Wl,-z,pack-relative-relocs"
+                else
+                  export RUSTFLAGS="''${RUSTFLAGS:-} -C link-arg=-Wl,-z,pack-relative-relocs"
+                fi
+              '';
+
               doCheck = false;
               doInstallCheck = false;
             };
@@ -100,9 +108,16 @@
             dontBuild = true;
             dontFixup = true;
 
+            nativeBuildInputs = [ pkgs.binutils ];
             installPhase = ''
               runHook preInstall
               install -Dm755 "${built}/bin/oslo" "$out/bin/${binaryName}"
+              objcopy \
+                --remove-section=.eh_frame \
+                --remove-section=.eh_frame_hdr \
+                --remove-section=.gcc_except_table \
+                --remove-section=.dep-v0 \
+                "$out/bin/${binaryName}"
               runHook postInstall
             '';
 

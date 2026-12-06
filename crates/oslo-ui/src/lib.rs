@@ -181,6 +181,7 @@ impl OsloHelper {
     }
 
     /// Analyze a shell line for semantic OSC 1334 feedback events.
+    #[cfg(feature = "spark")]
     pub fn analyze_semantic(
         &self,
         line: &str,
@@ -230,6 +231,18 @@ impl OsloHelper {
             var_is_set: &var_is_set,
         };
         edit::semantic::analyze(line, cursor, &hooks)
+    }
+
+    /// Analyze a shell line for semantic OSC 1334 feedback events (no-op without `spark`).
+    #[cfg(not(feature = "spark"))]
+    pub fn analyze_semantic(
+        &self,
+        _line: &str,
+        _cursor: usize,
+        _check_word: bool,
+        _git_branch: Option<&str>,
+    ) -> edit::semantic::LineAnalysis {
+        edit::semantic::LineAnalysis
     }
 
     /// Whether this line's command is one whose past arguments are worthless to offer back.
