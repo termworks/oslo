@@ -173,6 +173,11 @@ fn emits_edge_triggered_semantic_cmd_and_env_events() {
                 branch: "main".into(),
                 cmd: "git push".into(),
             }),
+            pair_match: Some(PairMatch {
+                open_char: 0,
+                close_char: 2,
+                kind: "paren",
+            }),
             word_check: Some(WordCheck::Command {
                 char_start: 5,
                 char_len: 3,
@@ -197,6 +202,9 @@ fn emits_edge_triggered_semantic_cmd_and_env_events() {
     assert!(out.contains("1334;event;cmd;{\"action\":\"secret\",\"active\":true}"));
     assert!(out.contains(
         "1334;event;cmd;{\"action\":\"branch_guard\",\"active\":true,\"branch\":\"main\""
+    ));
+    assert!(out.contains(
+        "1334;event;cmd;{\"action\":\"pair_match\",\"open_dx\":-9,\"open_dy\":0,\"close_dx\":-7,\"close_dy\":0,\"kind\":\"paren\"}"
     ));
 
     // Repeating the same state emits no duplicate armed messages.

@@ -47,6 +47,7 @@ pub mod lua_init;
 pub mod mode;
 pub mod native;
 mod nested;
+pub(crate) mod osc_bridge;
 mod plugins;
 pub mod prompt;
 pub mod rc;

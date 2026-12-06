@@ -1,6 +1,8 @@
 //! Word-boundary semantic checks: command validity, clobber targets, and missing paths.
 
-use super::{AnalyzeHooks, CommandStatus, ELEVATED_WRAPPERS, PosSpan, WordCheck, truncate_str};
+use super::{
+    AnalyzeHooks, CommandStatus, ELEVATED_WRAPPERS, PairMatch, PosSpan, WordCheck, truncate_str,
+};
 use crate::command_index;
 use crate::highlight::{self, Context, Role, TokenType};
 
@@ -72,7 +74,131 @@ pub(super) fn check_word_before_cursor(
         return None;
     }
 
+    if sp.role == Role::Coordinate {
+        return Some(WordCheck::Coordinate {
+            char_start: sp.char_start,
+            char_len: sp.char_len,
+            text: truncate_str(sp.text, 32),
+        });
+    }
+
+    if hooks.ctx.check_paths && sp.role == Role::Word && looks_like_glob(sp.text) {
+        if !oslo_base::glob::walk::nullglob() && !crate::completion::glob_matches_anything(sp.text)
+        {
+            return Some(WordCheck::GlobNoMatch {
+                char_start: sp.char_start,
+                char_len: sp.char_len,
+                pattern: truncate_str(sp.text, 48),
+            });
+        }
+        return None;
+    }
+
     check_missing_path_arg(spans, cmd_indices, idx, hooks)
+}
+
+/// Locate a balanced delimiter pair adjacent to `cursor` (just closed or autopaired).
+pub(super) fn find_pair_match(line: &str, cursor: usize) -> Option<PairMatch> {
+    let chars: Vec<char> = line.chars().collect();
+    if cursor == 0 || cursor > chars.len() {
+        return None;
+    }
+    let prev = chars[cursor - 1];
+    // Newly autopaired: opener left of cursor, closer right of cursor.
+    if let Some(&next) = chars.get(cursor)
+        && let Some(kind) = pair_kind(prev, next)
+    {
+        return Some(PairMatch {
+            open_char: cursor - 1,
+            close_char: cursor,
+            kind,
+        });
+    }
+    // Just closed or stepped over a closing delimiter at `cursor - 1`.
+    let close_idx = cursor - 1;
+    let close_ch = chars[close_idx];
+    if close_idx > 0 && chars[close_idx - 1] == '\\' {
+        return None;
+    }
+    match close_ch {
+        ')' | ']' | '}' => {
+            let (open_ch, kind) = match close_ch {
+                ')' => ('(', "paren"),
+                ']' => ('[', "bracket"),
+                _ => ('{', "brace"),
+            };
+            let mut depth = 0usize;
+            let mut i = close_idx;
+            while i > 0 {
+                i -= 1;
+                if i > 0 && chars[i - 1] == '\\' {
+                    continue;
+                }
+                if chars[i] == close_ch {
+                    depth += 1;
+                } else if chars[i] == open_ch {
+                    if depth == 0 {
+                        return Some(PairMatch {
+                            open_char: i,
+                            close_char: close_idx,
+                            kind,
+                        });
+                    }
+                    depth -= 1;
+                }
+            }
+            None
+        }
+        '"' | '\'' | '`' => {
+            let kind = match close_ch {
+                '"' => "dquote",
+                '\'' => "squote",
+                _ => "backtick",
+            };
+            let mut open_idx = None;
+            let mut count = 0usize;
+            for (idx, &ch) in chars[..=close_idx].iter().enumerate() {
+                let escaped = close_ch != '\'' && idx > 0 && chars[idx - 1] == '\\';
+                if ch == close_ch && !escaped {
+                    count += 1;
+                    if count % 2 == 1 {
+                        open_idx = Some(idx);
+                    }
+                }
+            }
+            if count >= 2 && count.is_multiple_of(2) {
+                open_idx.map(|open_char| PairMatch {
+                    open_char,
+                    close_char: close_idx,
+                    kind,
+                })
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn pair_kind(open: char, close: char) -> Option<&'static str> {
+    match (open, close) {
+        ('(', ')') => Some("paren"),
+        ('[', ']') => Some("bracket"),
+        ('{', '}') => Some("brace"),
+        ('"', '"') => Some("dquote"),
+        ('\'', '\'') => Some("squote"),
+        ('`', '`') => Some("backtick"),
+        _ => None,
+    }
+}
+
+fn looks_like_glob(word: &str) -> bool {
+    !word.is_empty()
+        && !word.starts_with('-')
+        && !word.contains("://")
+        && !word.contains('$')
+        && !word.contains('=')
+        && (word.contains('*') || word.contains('?') || word.contains('['))
 }
 
 fn next_wrapped_command(spans: &[PosSpan<'_>], wrapper_idx: usize) -> Option<usize> {

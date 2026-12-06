@@ -270,12 +270,13 @@ pub fn run_repl(login: bool, no_rc: bool, no_profile: bool) -> ! {
                 match ignore_eof_limit(&env_struct) {
                     Some(limit) if eof_count <= limit => {
                         println!("Use \"exit\" to leave the shell.");
+                        oslo_ui::edit::events::Tracker::emit_veto("exit");
                         continue;
                     }
-                    // A `pre-exit` handler may keep the shell open. Ctrl-D is one keystroke from
-                    // the command above it, and the shell it closes is often the last pane of a
-                    // multiplexer.
-                    _ if exit_refused("eof", last_status) => continue,
+                    _ if exit_refused("eof", last_status) => {
+                        oslo_ui::edit::events::Tracker::emit_veto("exit");
+                        continue;
+                    }
                     _ => {
                         println!("exit");
                         break;
@@ -312,12 +313,10 @@ pub fn run_repl(login: bool, no_rc: bool, no_profile: bool) -> ! {
                 let answer =
                     crate::lua::engine::answer_hook_with(hooks::at::PRE_CMD, vec![about.clone()]);
                 let Some(answered) = precmd::read(answer, text) else {
-                    // Cancelled. 130 is the status a line abandoned at the prompt already
-                    // reports, so nothing downstream needs a new case for this.
                     last_status = 130;
+                    oslo_ui::edit::events::Tracker::emit_veto("pre_cmd");
                     print!("{}", interaction.abort());
                     let _ = std::io::Write::flush(&mut std::io::stdout());
-                    // The line was drawn and left on screen, cancelled or not.
                     oslo_ui::transcript::wrote();
                     continue;
                 };
@@ -466,6 +465,7 @@ pub fn run_repl(login: bool, no_rc: bool, no_profile: bool) -> ! {
                 // One line, and only when there is something to say: a chain that finished, or a
                 // single command that failed, prints nothing.
                 if let Some(from) = oslo_shell::exec::pipeline::segments::resumable() {
+                    oslo_ui::edit::events::Tracker::emit_chain_stopped(&from);
                     eprintln!("oslo: chain stopped — resume with: {from}");
                 }
                 // **A hidden line does not get a desktop notification either**, which would put the
@@ -527,6 +527,7 @@ pub fn run_repl(login: bool, no_rc: bool, no_profile: bool) -> ! {
                     // anything is settled or any trap has run, because a shell that stays open has
                     // not ended and must not have tidied up as though it had.
                     Err(ShellError::Exit(code)) if exit_refused("exit", code) => {
+                        oslo_ui::edit::events::Tracker::emit_veto("exit");
                         last_status = code;
                     }
                     Err(ShellError::Exit(code)) => {

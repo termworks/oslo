@@ -182,16 +182,14 @@ impl Drop for AccessGuard {
             post(&self.store, &self.name, self.how, self.ok);
         }
 
-        if hooks::watched(at::POST_SECRET_ACCESS) {
-            let ok_str = if self.ok { "true" } else { "false" };
-            let told = [
-                ("store", self.store.as_str()),
-                ("name", self.name.as_str()),
-                ("how", self.how),
-                ("ok", ok_str),
-            ];
-            hooks::fire_at_here(at::POST_SECRET_ACCESS, &told);
-        }
+        let ok_str = if self.ok { "true" } else { "false" };
+        let told = [
+            ("store", self.store.as_str()),
+            ("name", self.name.as_str()),
+            ("how", self.how),
+            ("ok", ok_str),
+        ];
+        hooks::fire_at_here(at::POST_SECRET_ACCESS, &told);
     }
 }
 

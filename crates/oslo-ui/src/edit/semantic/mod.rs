@@ -38,6 +38,23 @@ pub enum WordCheck {
         char_len: usize,
         path: String,
     },
+    GlobNoMatch {
+        char_start: usize,
+        char_len: usize,
+        pattern: String,
+    },
+    Coordinate {
+        char_start: usize,
+        char_len: usize,
+        text: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairMatch {
+    pub open_char: usize,
+    pub close_char: usize,
+    pub kind: &'static str,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,6 +92,7 @@ pub struct LineAnalysis {
     pub unclosed: Option<UnclosedMatch>,
     pub secret: bool,
     pub branch_guard: Option<BranchGuard>,
+    pub pair_match: Option<PairMatch>,
     pub word_check: Option<WordCheck>,
 }
 
@@ -138,6 +156,7 @@ pub fn analyze(line: &str, cursor: usize, hooks: &AnalyzeHooks<'_>) -> LineAnaly
 
     out.danger = danger::detect_danger(line, &pos_spans, &cmd_indices);
     out.branch_guard = danger::detect_branch_guard(&pos_spans, &cmd_indices, hooks.git_branch);
+    out.pair_match = checks::find_pair_match(line, cursor);
 
     if hooks.check_word {
         out.word_check = checks::check_word_before_cursor(&pos_spans, &cmd_indices, cursor, hooks);

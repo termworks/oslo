@@ -78,6 +78,7 @@ pub fn answer_hook_here(index: usize) -> Option<Value> {
 /// builtin are a long way from the place the engine is owned, but the interpreter is parked on
 /// this thread for exactly this. Fields are `(name, value)` pairs because every caller has strings.
 pub fn fire_at_here(index: usize, fields: &[(&str, &str)]) {
+    crate::startup::osc_bridge::on_hook(index, fields);
     if !crate::lua::api::hooks::watched(index) {
         return;
     }
@@ -183,6 +184,7 @@ pub(super) fn ask_hook_on(
 /// The same storage and the same order as `oslo.on.emit`, so an event fired by a script and one
 /// fired by a config reach the identical handlers — two paths to one list rather than two lists.
 pub fn emit_user_here(name: &str, payload: Value) -> usize {
+    crate::startup::osc_bridge::on_user_emit(name, &payload);
     let Some((interp, registry)) = ACTIVE.with(|slot| slot.borrow().clone()) else {
         return 0;
     };

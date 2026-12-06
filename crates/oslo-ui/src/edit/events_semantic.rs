@@ -3,7 +3,7 @@
 use super::{MAX_TEXT, Pending};
 use crate::edit::layout::{self, Placed};
 use crate::edit::semantic::{
-    BranchGuard, CommandStatus, DangerMatch, ElevatedMatch, EnvContext, LineAnalysis,
+    BranchGuard, CommandStatus, DangerMatch, ElevatedMatch, EnvContext, LineAnalysis, PairMatch,
     UnclosedMatch, WordCheck,
 };
 use std::io::Write;
@@ -17,6 +17,7 @@ pub(super) struct SemanticEmitted {
     pub unclosed: Option<UnclosedMatch>,
     pub secret: bool,
     pub branch_guard: Option<BranchGuard>,
+    pub pair_match: Option<PairMatch>,
 }
 
 impl SemanticEmitted {
@@ -125,6 +126,18 @@ impl SemanticEmitted {
             }
         }
 
+        if self.pair_match != analysis.pair_match {
+            self.pair_match = analysis.pair_match.clone();
+            if let Some(m) = &analysis.pair_match {
+                let (odx, ody) = delta_at(m.open_char);
+                let (cdx, cdy) = delta_at(m.close_char);
+                out.push_str(&format!(
+                    "\x1b]1334;event;cmd;{{\"action\":\"pair_match\",\"open_dx\":{odx},\"open_dy\":{ody},\"close_dx\":{cdx},\"close_dy\":{cdy},\"kind\":\"{}\"}}\x1b\\",
+                    m.kind,
+                ));
+            }
+        }
+
         out
     }
 }
@@ -177,6 +190,28 @@ fn encode_word_check(check: &WordCheck, delta_at: &dyn Fn(usize) -> (i32, i32), 
             out.push_str(&format!(
                 "\x1b]1334;event;cmd;{{\"action\":\"clobber\",\"from_dx\":{dx},\"from_dy\":{dy},\"len\":{char_len},\"path\":\"{}\"}}\x1b\\",
                 json_escape(path),
+            ));
+        }
+        WordCheck::GlobNoMatch {
+            char_start,
+            char_len,
+            pattern,
+        } => {
+            let (dx, dy) = delta_at(*char_start);
+            out.push_str(&format!(
+                "\x1b]1334;event;cmd;{{\"action\":\"glob_nomatch\",\"from_dx\":{dx},\"from_dy\":{dy},\"len\":{char_len},\"pattern\":\"{}\"}}\x1b\\",
+                json_escape(pattern),
+            ));
+        }
+        WordCheck::Coordinate {
+            char_start,
+            char_len,
+            text,
+        } => {
+            let (dx, dy) = delta_at(*char_start);
+            out.push_str(&format!(
+                "\x1b]1334;event;cmd;{{\"action\":\"coord\",\"from_dx\":{dx},\"from_dy\":{dy},\"len\":{char_len},\"text\":\"{}\"}}\x1b\\",
+                json_escape(text),
             ));
         }
     }
@@ -238,6 +273,95 @@ pub fn emit_jobs(running: usize, stopped: usize) {
     let seq = format!(
         "\x1b]1334;event;env;{{\"action\":\"jobs\",\"running\":{running},\"stopped\":{stopped}}}\x1b\\"
     );
+    write_stdout(&seq);
+}
+
+/// Emit a pre-encoded OSC 1334 topic event to stdout.
+pub fn emit_raw(topic: &str, body_json: &str) {
+    if !super::enabled() {
+        return;
+    }
+    let seq = format!("\x1b]1334;event;{topic};{body_json}\x1b\\");
+    write_stdout(&seq);
+}
+
+/// Emit a vi mode transition to the editor output stream.
+pub fn emit_vi_mode(out: &mut impl Write, mode: &str) {
+    if !super::enabled() {
+        return;
+    }
+    let seq = format!("\x1b]1334;event;mode;{{\"action\":\"vi\",\"mode\":\"{mode}\"}}\x1b\\");
+    let _ = out.write_all(seq.as_bytes());
+    let _ = out.flush();
+}
+
+/// Emit a Shell/Lua language toggle event.
+pub fn emit_lang_mode(lang: &str) {
+    if !super::enabled() {
+        return;
+    }
+    let seq = format!("\x1b]1334;event;mode;{{\"action\":\"lang\",\"lang\":\"{lang}\"}}\x1b\\");
+    write_stdout(&seq);
+}
+
+/// Emit a simple editor action event on the editor output stream.
+pub fn emit_edit_action(out: &mut impl Write, action: &str) {
+    if !super::enabled() {
+        return;
+    }
+    let seq = format!("\x1b]1334;event;edit;{{\"action\":\"{action}\"}}\x1b\\");
+    let _ = out.write_all(seq.as_bytes());
+    let _ = out.flush();
+}
+
+/// Emit a working-directory arrival event.
+pub fn emit_cd(dir: &str, git: bool) {
+    if !super::enabled() {
+        return;
+    }
+    let seq = format!(
+        "\x1b]1334;event;env;{{\"action\":\"cd\",\"dir\":\"{}\",\"git\":{git}}}\x1b\\",
+        json_escape(&truncate(dir))
+    );
+    write_stdout(&seq);
+}
+
+/// Emit a cross-session universal variable or macro store sync event.
+pub fn emit_sync(kind: &str) {
+    if !super::enabled() {
+        return;
+    }
+    let seq = format!("\x1b]1334;event;env;{{\"action\":\"sync\",\"kind\":\"{kind}\"}}\x1b\\");
+    write_stdout(&seq);
+}
+
+/// Emit a hook veto event (`pre_cmd` or `exit`).
+pub fn emit_veto(kind: &str) {
+    if !super::enabled() {
+        return;
+    }
+    let seq = format!("\x1b]1334;event;cmd;{{\"action\":\"veto\",\"kind\":\"{kind}\"}}\x1b\\");
+    write_stdout(&seq);
+}
+
+/// Emit a resumable chain-stopped event.
+pub fn emit_chain_stopped(from: &str) {
+    if !super::enabled() {
+        return;
+    }
+    let seq = format!(
+        "\x1b]1334;event;cmd;{{\"action\":\"chain_stopped\",\"from\":\"{}\"}}\x1b\\",
+        json_escape(&truncate(from))
+    );
+    write_stdout(&seq);
+}
+
+/// Emit a history expansion result event.
+pub fn emit_hist_expand(ok: bool) {
+    if !super::enabled() {
+        return;
+    }
+    let seq = format!("\x1b]1334;event;cmd;{{\"action\":\"hist_expand\",\"ok\":{ok}}}\x1b\\");
     write_stdout(&seq);
 }
 
@@ -306,6 +430,20 @@ pub fn encode_osc(
             let len = text.chars().count();
             format!(
                 "{{\"action\":\"complete\",\"from_dx\":{dx},\"from_dy\":{dy},\"len\":{len},\"text\":\"{}\"}}",
+                json_escape(text)
+            )
+        }
+        Pending::EditSpan {
+            action,
+            start_cursor,
+            text,
+        } => {
+            let (sr, sc) = layout::cell_at(prompt, plain_after, *start_cursor, cols, lead);
+            let dx = sc as i32 - cur_col;
+            let dy = sr as i32 - cur_row;
+            let len = text.chars().count();
+            format!(
+                "{{\"action\":\"{action}\",\"from_dx\":{dx},\"from_dy\":{dy},\"len\":{len},\"text\":\"{}\"}}",
                 json_escape(text)
             )
         }

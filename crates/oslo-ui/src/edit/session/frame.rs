@@ -21,7 +21,9 @@ use crate::term::{InputEvent, Keys};
 /// tick. It resets the moment a key arrives, so walking away twice reports twice.
 pub(super) fn next_input(keys: &mut Keys, reported: &mut bool) -> Option<InputEvent> {
     let seconds = crate::settings::current().misc.idle_timeout;
-    let idle_hook = seconds != 0 && oslo_base::hooks::watched(oslo_base::hooks::at::IDLE_TIMEOUT);
+    let idle_hook = seconds != 0
+        && (oslo_base::hooks::watched(oslo_base::hooks::at::IDLE_TIMEOUT)
+            || crate::edit::events::enabled());
     // **A blocking wait is only safe when nothing else can change the screen.** An asynchronous
     // prompt is rebuilt off this thread, and a wait with no deadline cannot notice it finishing —
     // so the fresh prompt sat in the cache until the next keystroke, and the prompt on screen went
