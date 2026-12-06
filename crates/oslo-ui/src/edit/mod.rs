@@ -8,12 +8,20 @@
 
 pub mod buffer;
 pub mod display;
+#[cfg(feature = "spark")]
+pub mod events;
+#[cfg(not(feature = "spark"))]
+#[path = "events_stub.rs"]
 pub mod events;
 pub mod keymap;
 pub mod layout;
 pub mod object;
 pub mod pair;
 pub mod screen;
+#[cfg(feature = "spark")]
+pub mod semantic;
+#[cfg(not(feature = "spark"))]
+#[path = "semantic_stub.rs"]
 pub mod semantic;
 pub mod session;
 pub mod vi;

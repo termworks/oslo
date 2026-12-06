@@ -61,3 +61,4 @@ libc = "0.2"
 # `vista` — the model-backed ghost prediction and the repair hint drawn after the line. Off by
 # default; without it the ghost comes from history, completions and paths alone.
 vista = ["oslo-base/vista"]
+spark = []

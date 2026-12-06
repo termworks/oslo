@@ -55,6 +55,8 @@ secrets = ["oslo-base/secrets", "oslo-shell/secrets", "oslo-runtime/secrets"]
 
 crypt = ["secrets", "oslo-base/crypt"]
 
+spark = ["oslo-ui/spark"]
+
 [dependencies]
 argc = { path = "vendor/argc", default-features = false, features = [
     "eval", "eval-bash", "compgen",
