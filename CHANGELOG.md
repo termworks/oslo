@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.9.8] - 2026-12-06
+
+### <!-- 0 -->⛰️  Features
+
+- Emit round 2 shell and clear events
+
 ## [0.9.7] - 2026-12-06
 
 ### <!-- 0 -->⛰️  Features
