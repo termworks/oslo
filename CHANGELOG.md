@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.9.6] - 2026-12-06
+
+### <!-- 0 -->⛰️  Features
+
+- Track terminal focus and $focused
+
 ## [0.9.5] - 2026-12-06
 
 ### <!-- 0 -->⛰️  Features
