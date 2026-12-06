@@ -249,6 +249,21 @@ impl Tracker {
         semantic_emit::emit_edit_action(out, action);
     }
 
+    pub fn emit_focus_wake(out: &mut impl Write, prompt: &str, right: &str, at_row: usize) {
+        if !enabled() {
+            return;
+        }
+        let left_w =
+            crate::dropdown::width::display_width(prompt.rsplit('\n').next().unwrap_or(prompt));
+        let right_w = crate::dropdown::width::display_width(right);
+        let dy = -(at_row as i32);
+        let seq = format!(
+            "\x1b]1334;event;edit;{{\"action\":\"focus_wake\",\"left_w\":{left_w},\"right_w\":{right_w},\"from_dy\":{dy}}}\x1b\\"
+        );
+        let _ = out.write_all(seq.as_bytes());
+        let _ = out.flush();
+    }
+
     pub fn emit_cd(dir: &str, git: bool) {
         semantic_emit::emit_cd(dir, git);
     }
