@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.9.9] - 2026-12-06
+
+### <!-- 1 -->🐛 Bug Fixes
+
+- Restore focus state on keyboard input
+
 ## [0.9.8] - 2026-12-06
 
 ### <!-- 0 -->⛰️  Features

@@ -46,12 +46,12 @@ pub(super) fn next_input(keys: &mut Keys, reported: &mut bool) -> Option<InputEv
             (true, _) => crate::pending::slice_ms(REFRESH_SLICE_MS),
             (false, true) => idle_ms,
             // Nothing left to wait for but a key, and the idle hook is not installed.
-            (false, false) => return keys.read_event(),
+            (false, false) => return note_input_focus(keys.read_event()),
         };
         match keys.read_event_within(slice) {
             crate::term::EventPressed::Event(event) => {
                 *reported = false;
-                return Some(event);
+                return note_input_focus(Some(event));
             }
             crate::term::EventPressed::Ended => return None,
             crate::term::EventPressed::Timeout => {
@@ -83,6 +83,20 @@ pub(super) fn next_input(keys: &mut Keys, reported: &mut bool) -> Option<InputEv
 /// line is finished it has to go, or the transcript shows a command that was never run. Typing
 /// `cat ~/` with `lis/` suggested and pressing Enter left `cat ~/lis/` on screen above the output
 /// of `cat ~/`, which is a scrollback that lies about what happened.
+fn note_input_focus(event: Option<InputEvent>) -> Option<InputEvent> {
+    if matches!(
+        &event,
+        Some(InputEvent::Key(_) | InputEvent::Paste(_))
+            | Some(InputEvent::Mouse(crate::term::mouse::Event {
+                pressed: true,
+                ..
+            }))
+    ) {
+        crate::prompt::set_focused(true);
+    }
+    event
+}
+
 pub(super) fn draw(
     prompt: &str,
     right: &str,
