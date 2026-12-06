@@ -36,6 +36,7 @@ pub fn segment_context(
         // is `jobs -p | wc -l` and in zsh `${#jobstates}`.
         jobs: oslo_shell::exec::job::with_jobs(|jobs| jobs.jobs().len()),
         continuation: false,
+        focused: oslo_ui::prompt::focused(),
         // Nothing is running at a prompt; `title_context` fills this in for the other case.
         command: None,
     }

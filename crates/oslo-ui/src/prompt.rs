@@ -582,6 +582,10 @@ pub mod hold;
 mod animation;
 pub use animation::{animate_in, content_generation, settle as settle_animation, tick_due};
 
+#[path = "prompt/focus.rs"]
+mod focus;
+pub use focus::{focused, set_focused};
+
 #[path = "prompt/continuation.rs"]
 mod continuation;
 pub use continuation::{block_depth, continuation_marker};

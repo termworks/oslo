@@ -93,6 +93,9 @@ fn every_context_field_a_prompt_can_render_is_substitutable() {
     assert_eq!(fill("$user@$host", &facts, 0, None), "ada@lovelace");
     assert_eq!(fill("$language", &facts, 0, None), "lua");
     assert_eq!(fill("$branch", &facts, 0, None), "main");
+    assert_eq!(fill("focused=$focused", &facts, 0, None), "focused=true");
+    facts.focused = false;
+    assert_eq!(fill("focused=$focused", &facts, 0, None), "focused=false");
 
     // An absent optional is the empty string, so `--vimode=` reaches the program as "no
     // answer" rather than as the literal word `none` it would then have to special-case.
@@ -147,19 +150,17 @@ fn nothing_is_re_run_until_the_content_could_have_changed() {
     let key = "prompt.test.unchanged";
     remember(key, "drawn".to_string());
 
-    // Never run at this generation: there is no answer to reuse, whatever is remembered.
-    assert_eq!(unchanged(key, None), None, "it has not run yet");
+    assert_eq!(unchanged(key, &[], None), None, "it has not run yet");
 
-    running_at(key);
+    running_at(key, Vec::new());
     assert_eq!(
-        unchanged(key, None).as_deref(),
+        unchanged(key, &[], None).as_deref(),
         Some("drawn"),
         "nothing has moved, so draw what it said"
     );
 
-    // A real change — a directory, a variable, an async answer landing — and it runs again.
     oslo_ui::prompt::invalidate();
-    assert_eq!(unchanged(key, None), None, "the content moved");
+    assert_eq!(unchanged(key, &[], None), None, "the content moved");
 }
 
 /// `every` is read, floored, and off unless asked for.
@@ -227,39 +228,41 @@ fn an_interval_belongs_to_the_spec_not_to_a_run() {
 
     let key = "prompt.test.spec_interval";
     remember(key, "held".to_string());
-    running_at(key);
-    // The guard reuses — nothing has moved and the interval has not elapsed — and that is
-    // exactly the render that used to forget to ask for the next frame.
+    running_at(key, Vec::new());
     assert_eq!(
-        unchanged(key, spec.every).as_deref(),
+        unchanged(key, &[], spec.every).as_deref(),
         Some("held"),
         "reused, as it should be"
     );
     assert!(spec.every.is_some(), "and it is still an animated prompt");
 }
 
-/// **`every` is a rate limit as well as a clock.** An animated `async` prompt otherwise spawns
-/// itself in a loop — the answer lands, the landing invalidates, the invalidation reads as
-/// "run again" — measured at 110 spawns in three seconds where twenty were asked for.
-///
-/// So with an interval, a content change does *not* force an early run: it is drawn on the next
-/// frame, which at the 100 ms floor is not a wait anybody can see.
 #[test]
 fn an_interval_holds_even_when_the_content_changes() {
     let _serial = crate::serial::generation();
     let key = "prompt.test.rate_limit";
     let every = Some(Duration::from_secs(30));
+    let focused = vec!["focused=true".to_string()];
+    let unfocused = vec!["focused=false".to_string()];
     remember(key, "held".to_string());
-    running_at(key);
+    running_at(key, focused.clone());
 
     oslo_ui::prompt::invalidate();
     assert_eq!(
-        unchanged(key, every).as_deref(),
+        unchanged(key, &focused, every).as_deref(),
         Some("held"),
-        "a change does not beat the clock"
+        "same inputs do not beat the clock"
     );
-    // Without an interval the same change is exactly what does force a run.
-    assert_eq!(unchanged(key, None), None, "and without one, it does");
+    assert_eq!(
+        unchanged(key, &unfocused, every),
+        None,
+        "changed inputs invalidate immediately"
+    );
+    assert_eq!(
+        unchanged(key, &focused, None),
+        None,
+        "and without one, it does"
+    );
 }
 /// `$frames_ms` tells the tool the horizon, and says nothing when none was asked for.
 #[test]

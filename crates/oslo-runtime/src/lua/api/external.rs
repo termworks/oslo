@@ -164,6 +164,10 @@ fn fill(arg: &str, ctx: &Context, frame: u64, horizon: Option<Duration>) -> Stri
         ("$vimode", ctx.vimode.clone().unwrap_or_default()),
         ("$user", ctx.user.clone()),
         ("$host", ctx.host.clone()),
+        (
+            "$focused",
+            if ctx.focused { "true" } else { "false" }.to_string(),
+        ),
         // **Which frame this is.** Every other field is a fact about the shell; this one is a fact
         // about the drawing, and it is here because a tool run afresh for each frame has no memory
         // of the last one. Without it `every` can only ask the same question faster.
@@ -219,26 +223,18 @@ fn key_of(spec: &Spec) -> String {
 /// An external prompt never asks to be re-run — only a segment can, with `every` — so it is run
 /// again when its *inputs* could have moved, which is what the content generation says. An async
 /// answer landing calls `invalidate` itself, so a late arrival still gets through.
-fn ran_at() -> &'static Mutex<HashMap<String, (u64, Instant)>> {
-    static AT: OnceLock<Mutex<HashMap<String, (u64, Instant)>>> = OnceLock::new();
+type RunRecord = (u64, Vec<String>, Instant);
+
+fn ran_at() -> &'static Mutex<HashMap<String, RunRecord>> {
+    static AT: OnceLock<Mutex<HashMap<String, RunRecord>>> = OnceLock::new();
     AT.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// What this prompt said last time, when nothing has happened since that would change it.
-///
-/// The two answers to "would change it" are different, and that is the point:
-///
-/// * **Without `every`**, a run is owed when the content generation has moved — the directory, a
-///   variable, the branch, or an `async` answer landing, which invalidates on its own.
-/// * **With `every`**, a run is owed when that long has passed *and not before* — a rate limit as
-///   much as a clock. An animated `async` prompt otherwise spawns itself in a loop: the answer
-///   lands, the landing invalidates, the invalidation reads as "run again", and it does, as fast as
-///   the tool can finish. Measured at 110 spawns in three seconds where twenty were asked for.
-///
-/// The cost of the rate limit is that a real change waits for the next frame. At the floor of
-/// 100 ms that is not a wait anybody can see.
-fn unchanged(key: &str, every: Option<Duration>) -> Option<String> {
-    let (ran, at) = *ran_at().lock().ok()?.get(key)?;
+fn unchanged(key: &str, sig: &[String], every: Option<Duration>) -> Option<String> {
+    let (ran, last_sig, at) = ran_at().lock().ok()?.get(key)?.clone();
+    if last_sig != sig {
+        return None;
+    }
     let fresh = match every {
         Some(every) => at.elapsed() < every,
         None => ran == oslo_ui::prompt::content_generation(),
@@ -246,12 +242,11 @@ fn unchanged(key: &str, every: Option<Duration>) -> Option<String> {
     fresh.then(|| remembered(key))?
 }
 
-/// Note that this key is being run, against the content and the clock as they now stand.
-fn running_at(key: &str) {
+fn running_at(key: &str, sig: Vec<String>) {
     if let Ok(mut at) = ran_at().lock() {
         at.insert(
             key.to_string(),
-            (oslo_ui::prompt::content_generation(), Instant::now()),
+            (oslo_ui::prompt::content_generation(), sig, Instant::now()),
         );
     }
 }
@@ -328,21 +323,22 @@ pub fn render(spec: &Spec, ctx: &Context) -> Option<String> {
         oslo_ui::prompt::animate_in(every);
     }
 
-    // A strip already in hand covers this frame, so play it and spawn nothing. Checked before
-    // `unchanged` because it is the stronger claim: that one is "nothing has moved", this one is
-    // "the next picture is already here".
+    let sig: Vec<String> = spec
+        .args
+        .iter()
+        .map(|a| fill(a, ctx, 0, spec.frames))
+        .collect();
+
     if spec.frames.is_some()
-        && let Some(text) = playing(&key)
+        && let Some(text) = playing(&key, &sig)
     {
         return Some(text);
     }
 
-    // Nothing about this prompt has moved since it last ran — a tick asked for a redraw, not a
-    // rebuild — so draw what it said then and spawn nothing. See `unchanged`.
-    if let Some(text) = unchanged(&key, spec.every) {
+    if let Some(text) = unchanged(&key, &sig, spec.every) {
         return Some(text);
     }
-    running_at(&key);
+    running_at(&key, sig.clone());
     // **One frame per run, and only for a run that happens.** Counted here rather than beside the
     // substitution so a prompt with three arguments does not advance a spinner three glyphs, and
     // after the guard so a frame nobody drew does not consume one.
@@ -385,11 +381,11 @@ pub fn render(spec: &Spec, ctx: &Context) -> Option<String> {
         if known_slow(&key)
             && let Some(text) = previous
         {
-            let _ = spawn(spec.command.clone(), args, key, spec.frames);
+            let _ = spawn(spec.command.clone(), args, key, spec.frames, sig);
             return Some(text);
         }
 
-        let ready = spawn(spec.command.clone(), args, key.clone(), spec.frames);
+        let ready = spawn(spec.command.clone(), args, key.clone(), spec.frames, sig);
         // **With nothing to fall back to, the deadline is not worth keeping.**
         //
         // Answering `None` makes the caller draw oslo's *own* prompt instead — a different prompt
@@ -421,40 +417,25 @@ pub fn render(spec: &Spec, ctx: &Context) -> Option<String> {
     }
 
     match run(&spec.command, &args, spec.timeout) {
-        Some(out) => Some(absorb(&key, out, spec.frames)),
+        Some(out) => Some(absorb(&key, out, spec.frames, sig)),
         // It overran or failed. The last good answer beats a blank prompt, and beats waiting.
         None => remembered(&key),
     }
 }
 
-/// Run it in the background, keeping the result for the next prompt and announcing it on the way.
-///
-/// The channel is how [`render`] can wait a little for a *fresh* answer without giving up the
-/// background run if it does not arrive: whoever is listening may stop listening, and the thread
-/// goes on to cache the result regardless. A send into a dropped receiver is an error this
-/// deliberately ignores.
-///
-/// The thread's own deadline stays generous and is not the caller's: a hung tool costs one thread
-/// rather than the prompt, and the next run replaces whatever this one eventually says.
 fn spawn(
     command: String,
     args: Vec<String>,
     key: String,
     horizon: Option<Duration>,
+    sig: Vec<String>,
 ) -> std::sync::mpsc::Receiver<Option<String>> {
     let (ready, waiting) = std::sync::mpsc::channel();
-    // Counted before the thread starts, so the editor cannot decide to block for a keystroke in
-    // the window between asking for a refresh and the refresh being under way.
     oslo_ui::prompt::refresh_started();
     std::thread::spawn(move || {
-        // Read before the run, because absorbing the answer is what writes the cache: comparing
-        // afterwards would compare the fresh text with itself, find nothing changed, and never ask
-        // for the repaint that puts it on screen.
         let previous = remembered(&key);
-        // A filmstrip is turned into frames here rather than at the waiter, so the text that
-        // reaches the cache, the channel and the screen is a prompt in every path.
-        let out =
-            run(&command, &args, Duration::from_secs(10)).map(|raw| absorb(&key, raw, horizon));
+        let out = run(&command, &args, Duration::from_secs(10))
+            .map(|raw| absorb(&key, raw, horizon, sig));
         if let Some(fresh) = out.clone() {
             let changed = previous.as_deref() != Some(fresh.as_str());
             // **An answer that arrives after the prompt was drawn still gets shown.**

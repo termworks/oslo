@@ -28,6 +28,8 @@ pub const SANITISE: &[u8] = b"\x1b[0m\x1b(B\x1b[?7h";
 
 pub const BRACKETED_PASTE_ENABLE: &[u8] = b"\x1b[?2004h";
 pub const BRACKETED_PASTE_DISABLE: &[u8] = b"\x1b[?2004l";
+pub const FOCUS_EVENTS_ENABLE: &[u8] = b"\x1b[?1004h";
+pub const FOCUS_EVENTS_DISABLE: &[u8] = b"\x1b[?1004l";
 
 thread_local! {
     static EDITOR_KITTY_ACTIVE: Cell<bool> = const { Cell::new(false) };
@@ -134,6 +136,9 @@ impl Restore {
         if resume_legacy_mouse {
             let _ = out.write_all(mouse::DISABLE);
         }
+        if bracketed_paste {
+            let _ = out.write_all(FOCUS_EVENTS_ENABLE);
+        }
         let _ = out.write_all(match screen {
             Screen::Alternate => b"\x1b[?1049h\x1b[?25l".as_slice(),
             Screen::Inline => b"\x1b[?25l".as_slice(),
@@ -202,6 +207,7 @@ impl Drop for Restore {
         }
         if self.bracketed_paste {
             let _ = out.write_all(BRACKETED_PASTE_DISABLE);
+            let _ = out.write_all(FOCUS_EVENTS_DISABLE);
         }
         let _ = out.write_all(if self.alternate {
             b"\x1b[?25h\x1b[?1049l".as_slice()

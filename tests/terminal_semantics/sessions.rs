@@ -563,3 +563,35 @@ fn a_spec_that_names_no_paths_still_completes_them() {
         "ls should offer files too:\n{shown}"
     );
 }
+
+#[test]
+fn focus_reports_redraw_the_prompt_live() {
+    let config = "oslo.misc.welcome = false\n\
+                  oslo.prompt.left = function(p) return p.focused and 'BRIGHT> ' or 'DIMMED> ' end\n";
+    let mut shell = PtyShell::configured("xterm-256color", false, config);
+    shell.wait_for_marks(2);
+    let initial = visible(&shell.transcript);
+    assert!(
+        initial.contains("\\u{1b}[?1004h"),
+        "enables focus reporting:\n{initial}"
+    );
+    assert!(initial.contains("BRIGHT> "), "starts focused:\n{initial}");
+
+    let before_out = shell.transcript.len();
+    shell.send(b"\x1b[O");
+    shell.drain_for(Duration::from_millis(300));
+    let dimmed = visible(&shell.transcript[before_out..]);
+    assert!(
+        dimmed.contains("DIMMED> "),
+        "focus-out redraws unfocused:\n{dimmed}"
+    );
+
+    let before_in = shell.transcript.len();
+    shell.send(b"\x1b[I");
+    shell.drain_for(Duration::from_millis(300));
+    let bright = visible(&shell.transcript[before_in..]);
+    assert!(
+        bright.contains("BRIGHT> "),
+        "focus-in redraws focused:\n{bright}"
+    );
+}
