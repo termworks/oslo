@@ -287,6 +287,7 @@ pub(super) fn read_command(
                         &fields,
                     );
                     *current = switched;
+                    oslo_ui::edit::events::Tracker::emit_lang_mode(switched.name());
                     crate::lua::engine::fire_at_here(
                         crate::lua::api::hooks::at::POST_MODE_CHANGE,
                         &fields,
@@ -361,8 +362,16 @@ pub(super) fn read_command(
             // crossing the ghost suggestion and the arrow keys were fixed for.
             let previous: Vec<String> = oslo_ui::recall::for_language(reading.name());
             match expand_history(line, &previous) {
-                Some(expanded) => expanded,
-                None => return Input::Nothing,
+                Some(expanded) => {
+                    if expanded != line {
+                        oslo_ui::edit::events::Tracker::emit_hist_expand(true);
+                    }
+                    expanded
+                }
+                None => {
+                    oslo_ui::edit::events::Tracker::emit_hist_expand(false);
+                    return Input::Nothing;
+                }
             }
         } else {
             line.to_string()

@@ -27,6 +27,7 @@ impl Session {
         }
         self.buffer.move_end();
         self.buffer.insert_str(&take);
+        self.event_hint = Some("hint_accept");
         true
     }
 
@@ -45,6 +46,7 @@ impl Session {
         }
         self.buffer.clear();
         self.buffer.insert_str(&fixed);
+        self.event_hint = Some("repair_accept");
         true
     }
 }

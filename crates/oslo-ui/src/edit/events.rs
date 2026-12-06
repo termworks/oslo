@@ -27,6 +27,7 @@ pub enum Trigger {
     Key(Key),
     Paste,
     Complete,
+    GlobExpand,
 }
 
 /// Classified semantic editor event prior to screen-relative delta resolution.
@@ -48,6 +49,11 @@ pub enum Pending {
         from_col: usize,
     },
     Complete {
+        start_cursor: usize,
+        text: String,
+    },
+    EditSpan {
+        action: &'static str,
         start_cursor: usize,
         text: String,
     },
@@ -139,12 +145,29 @@ impl Tracker {
         };
     }
 
-    pub fn record(&mut self, trigger: Trigger, session: &Session) {
+    pub fn record(&mut self, trigger: Trigger, session: &mut Session) {
         if !self.active {
+            session.event_hint = None;
             return;
         }
         let after_text = session.buffer.text();
         let after_cursor = session.buffer.cursor();
+        if let Some(hint) = session.event_hint.take() {
+            let b_chars: Vec<char> = self.before.text.chars().collect();
+            let a_chars: Vec<char> = after_text.chars().collect();
+            let (start, inserted) = diff_insert(&b_chars, &a_chars, after_cursor);
+            let text = if inserted.is_empty() {
+                truncate(&after_text)
+            } else {
+                truncate(&inserted)
+            };
+            self.pending = Some(Pending::EditSpan {
+                action: hint,
+                start_cursor: start,
+                text,
+            });
+            return;
+        }
         self.pending = classify(trigger, &self.before, &after_text, after_cursor);
     }
 
@@ -194,6 +217,42 @@ impl Tracker {
 
     pub fn emit_jobs(running: usize, stopped: usize) {
         semantic_emit::emit_jobs(running, stopped);
+    }
+
+    pub fn emit_raw(topic: &str, body_json: &str) {
+        semantic_emit::emit_raw(topic, body_json);
+    }
+
+    pub fn emit_vi_mode(out: &mut impl Write, mode: &str) {
+        semantic_emit::emit_vi_mode(out, mode);
+    }
+
+    pub fn emit_lang_mode(lang: &str) {
+        semantic_emit::emit_lang_mode(lang);
+    }
+
+    pub fn emit_edit_action(out: &mut impl Write, action: &str) {
+        semantic_emit::emit_edit_action(out, action);
+    }
+
+    pub fn emit_cd(dir: &str, git: bool) {
+        semantic_emit::emit_cd(dir, git);
+    }
+
+    pub fn emit_sync(kind: &str) {
+        semantic_emit::emit_sync(kind);
+    }
+
+    pub fn emit_veto(kind: &str) {
+        semantic_emit::emit_veto(kind);
+    }
+
+    pub fn emit_chain_stopped(from: &str) {
+        semantic_emit::emit_chain_stopped(from);
+    }
+
+    pub fn emit_hist_expand(ok: bool) {
+        semantic_emit::emit_hist_expand(ok);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -264,6 +323,17 @@ pub fn classify(
                 return None;
             }
             return Some(Pending::Complete {
+                start_cursor: start,
+                text: truncate(&inserted),
+            });
+        }
+        Trigger::GlobExpand => {
+            let (start, inserted) = diff_insert(&b_chars, &a_chars, after_cursor);
+            if inserted.is_empty() {
+                return None;
+            }
+            return Some(Pending::EditSpan {
+                action: "glob_expand",
                 start_cursor: start,
                 text: truncate(&inserted),
             });

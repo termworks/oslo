@@ -165,3 +165,46 @@ fn detects_env_context() {
     assert_eq!(env.ssh_host, "prod-box");
     assert_eq!(env.label, "PROD SSH:prod-box");
 }
+
+#[test]
+fn detects_pair_match_and_coordinate() {
+    let closed = run_analyze("echo (hi)", 9, false, None);
+    assert_eq!(
+        closed.pair_match,
+        Some(PairMatch {
+            open_char: 5,
+            close_char: 8,
+            kind: "paren",
+        })
+    );
+
+    let autopair = run_analyze("echo ()", 6, false, None);
+    assert_eq!(
+        autopair.pair_match,
+        Some(PairMatch {
+            open_char: 5,
+            close_char: 6,
+            kind: "paren",
+        })
+    );
+
+    let quoted = run_analyze("echo \"ok\"", 9, false, None);
+    assert_eq!(
+        quoted.pair_match,
+        Some(PairMatch {
+            open_char: 5,
+            close_char: 8,
+            kind: "dquote",
+        })
+    );
+
+    let coord = run_analyze("echo {0:1} ", 11, true, None);
+    assert_eq!(
+        coord.word_check,
+        Some(WordCheck::Coordinate {
+            char_start: 5,
+            char_len: 5,
+            text: "{0:1}".into(),
+        })
+    );
+}

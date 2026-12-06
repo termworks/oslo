@@ -33,11 +33,8 @@ pub struct Session {
     /// What the last `alt-.` inserted, while the next key could be another. See [`recall`].
     last_arg: Option<recall::LastArg>,
     /// Vi mode, when `oslo.vi.enabled` asked for it.
-    ///
-    /// `None` is emacs, and then nothing vi-shaped is consulted at all. With it on, insert mode
-    /// still passes every key through to the ordinary keymap — a vi user at a shell still expects
-    /// `C-w` and `C-a` to work, because those are the shell's keys and not vi's.
     pub vi: Option<super::vi::Vi>,
+    pub(super) event_hint: Option<&'static str>,
 }
 
 impl Session {
@@ -148,6 +145,7 @@ impl Session {
                     assist.abbreviation(&self.buffer.text(), self.buffer.cursor(), Some(' '))
                 {
                     self.buffer.set(&line, cursor);
+                    self.event_hint = Some("abbr");
                     return changed(true);
                 }
                 self.buffer.insert(' ');
@@ -338,19 +336,16 @@ pub fn read_line(
     let mut seen = crate::prompt::generation();
 
     loop {
-        // The cursor shape says which mode you are in, as fish's vi mode does. `observe` publishes
-        // the mode for the prompt to read and answers with an escape only when it actually
-        // changed, so an unchanged mode costs nothing per keystroke.
-        //
-        // **Before the prompt is rebuilt, and that order is the whole thing.** `observe` is what
-        // bumps the generation, so asking first meant every mode change was noticed one keystroke
-        // late: Esc moved the cursor and left the prompt saying `I`, and only the *next* key made
-        // it say `N`. Pressing Esc twice appeared to work, which is what made it look intermittent
-        // rather than simply delayed.
         if let Some(mode) = session.mode()
             && let Some(shape) = crate::vi::observe(mode, &crate::settings::current().vi.cursors)
         {
             let _ = out.write_all(shape.as_bytes());
+            let label = match mode {
+                super::vi::Mode::Insert => "insert",
+                super::vi::Mode::Normal => "normal",
+                super::vi::Mode::Replace => "replace",
+            };
+            Tracker::emit_vi_mode(&mut out, label);
         }
 
         // **A frame of an animation is a rebuild, not just a repaint.** The moving part is inside
@@ -407,7 +402,7 @@ pub fn read_line(
             InputEvent::Resized => Key::Resized,
             InputEvent::Paste(text) => {
                 let _ = session.paste(&text);
-                tracker.record(Trigger::Paste, &session);
+                tracker.record(Trigger::Paste, &mut session);
                 continue;
             }
             InputEvent::PasteRejected(error) => {
@@ -417,6 +412,7 @@ pub fn read_line(
                 };
                 let _ = out.write_all(format!("\r\noslo: {reason}\r\n").as_bytes());
                 let _ = out.flush();
+                Tracker::emit_edit_action(&mut out, "paste_rejected");
                 at_row = 0;
                 continue;
             }
@@ -476,7 +472,7 @@ pub fn read_line(
             Step::Continue { redraw } => {
                 repaint = redraw;
                 if redraw {
-                    tracker.record(Trigger::Key(key), &session);
+                    tracker.record(Trigger::Key(key), &mut session);
                 }
             }
             Step::OpenCompletion { backwards } => {
@@ -487,7 +483,7 @@ pub fn read_line(
                     &mut keys,
                 ) {
                     session.buffer.set(&line, cursor);
-                    tracker.record(Trigger::Complete, &session);
+                    tracker.record(Trigger::Complete, &mut session);
                 }
             }
             Step::ExpandGlob => {
@@ -495,6 +491,7 @@ pub fn read_line(
                     assist.expand_glob(&session.buffer.text(), session.buffer.cursor())
                 {
                     session.buffer.set(&line, cursor);
+                    tracker.record(Trigger::GlobExpand, &mut session);
                 }
             }
             Step::ListGlob => {
@@ -505,6 +502,7 @@ pub fn read_line(
             Step::CopyHistoryEntry(entry) => {
                 let _ = out.write_all(crate::marks::clipboard(&entry).as_bytes());
                 let _ = out.flush();
+                Tracker::emit_edit_action(&mut out, "copy");
                 repaint = false;
             }
             // A tab may have owned the terminal in the meantime, so the prompt is rebuilt rather

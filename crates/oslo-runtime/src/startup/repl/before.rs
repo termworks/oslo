@@ -46,28 +46,26 @@ pub(super) fn each_prompt(
     timing::phase("direnv", || {
         let here = super::current_directory();
         if here != *settled {
+            oslo_ui::edit::events::Tracker::emit_cd(&here, in_git_repo(&here));
             arrival::arrive(env, lua, std::path::Path::new(&here));
             *settled = here;
         }
     });
 
-    // Another shell — or `oslo macros` in this one — may have added, removed or turned one off
-    // since the last prompt. Two `stat`s decide whether there is anything to do, so the common
-    // case, nobody changed anything, costs those and no parse.
     timing::phase("macros", || {
-        if let Ok(mut held) = macros_held.lock() {
-            stored::refresh(env, &mut held);
+        if let Ok(mut held) = macros_held.lock()
+            && stored::refresh(env, &mut held)
+        {
+            oslo_ui::edit::events::Tracker::emit_sync("macros");
         }
     });
 
-    // The same argument one file over: another window may have run `set -U` since the last prompt,
-    // and this is where this session finds out. One `stat` decides, so a machine that has never
-    // set one pays that and nothing else. See `oslo_shell::env::universal` for why a stat here
-    // rather than an inotify watch in the loop.
     #[cfg(feature = "universal")]
     timing::phase("universal", || {
-        if let Ok(mut env) = env.lock() {
-            oslo_shell::env::universal::sync_into(&mut env);
+        if let Ok(mut env) = env.lock()
+            && !oslo_shell::env::universal::sync_into(&mut env).is_empty()
+        {
+            oslo_ui::edit::events::Tracker::emit_sync("universal");
         }
     });
 
@@ -111,4 +109,16 @@ pub(super) fn each_prompt(
         });
         oslo_ui::edit::events::Tracker::emit_jobs(running, stopped);
     }
+}
+
+fn in_git_repo(dir: &str) -> bool {
+    let mut cur = Some(std::path::Path::new(dir));
+    for _ in 0..8 {
+        let Some(p) = cur else { break };
+        if p.join(".git").exists() {
+            return true;
+        }
+        cur = p.parent();
+    }
+    false
 }

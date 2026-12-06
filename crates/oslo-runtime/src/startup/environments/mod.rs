@@ -156,7 +156,12 @@ pub(super) fn arrive(env: &Mutex<Environment>, lua: &LuaEngine, dir: &Path) {
             Event::Failed { path, .. } => {
                 oslo_ui::edit::events::Tracker::emit_direnv("failed", &path.to_string_lossy());
             }
-            _ => {}
+            Event::Blocked { path, .. } => {
+                oslo_ui::edit::events::Tracker::emit_direnv("blocked", &path.to_string_lossy());
+            }
+            Event::Denied { path, .. } => {
+                oslo_ui::edit::events::Tracker::emit_direnv("denied", &path.to_string_lossy());
+            }
         }
         report::event(&event);
         // The detail belongs under the failure it explains, and nowhere else — a successful load
