@@ -134,6 +134,9 @@ impl Session {
         if let Some(vi) = self.vi.as_mut()
             && let super::vi::Outcome::Handled { redraw } = vi.apply(key, &mut self.buffer)
         {
+            if redraw && key == Key::Char('u') && vi.mode == super::vi::Mode::Normal {
+                self.event_hint = Some("undo");
+            }
             return Step::Continue { redraw };
         }
 
@@ -241,6 +244,7 @@ impl Session {
                 Some(line) => {
                     let end = line.chars().count();
                     self.buffer.set(&line, end);
+                    self.event_hint = Some("search_accept");
                     changed(true)
                 }
                 None => changed(false),
@@ -347,6 +351,7 @@ pub fn read_line(
             };
             Tracker::emit_vi_mode(&mut out, label);
         }
+        tracker.sync_vi_op(&session, &mut out);
 
         // **A frame of an animation is a rebuild, not just a repaint.** The moving part is inside
         // the prompt, so the string itself has to be made again — but without saying anything

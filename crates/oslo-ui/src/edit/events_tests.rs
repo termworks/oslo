@@ -116,6 +116,19 @@ fn classifies_all_spark_actions() {
             b: "a".into()
         })
     );
+    assert_eq!(
+        classify(
+            Trigger::Key(Key::Alt('u')),
+            &before("echo hi", 5, 0, 7),
+            "echo HI",
+            7
+        ),
+        Some(Pending::EditSpan {
+            action: "case_word",
+            start_cursor: 5,
+            text: "HI".into(),
+        })
+    );
 }
 
 struct MockSemanticAssist {
@@ -142,6 +155,7 @@ fn emits_edge_triggered_semantic_cmd_and_env_events() {
         before: Before::default(),
         pending: Some(Pending::Space { word_len: 3 }),
         semantic: SemanticEmitted::default(),
+        last_vi_op: None,
     };
     let session = Session::new("sudo gti ", 9);
     let placed = Placed {

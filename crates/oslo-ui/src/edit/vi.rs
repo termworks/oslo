@@ -34,11 +34,7 @@ pub struct Vi {
     pending: Pending,
     /// Digits typed so far. `None` means no count, which is not the same as `Some(1)` for `0`.
     count: Option<usize>,
-    /// The count that was typed *before* an operator, kept while its motion is read.
-    ///
-    /// Separate from `count` because vi allows one on each side and **multiplies** them: `2d3w`
-    /// is six words. Reusing one field made the second count overwrite the first, and made a
-    /// digit after an operator look like a motion — so `d2w` moved the cursor instead of deleting.
+    /// Count typed before an operator, multiplied with any post-operator count.
     operator_count: usize,
     /// The last `f`/`t` search, for `;` and `,`.
     last_find: Option<(char, char)>,
@@ -46,9 +42,6 @@ pub struct Vi {
 
 impl Default for Vi {
     fn default() -> Self {
-        // Every line starts in insert, as vi's own command line does and as every shell that has
-        // a vi mode does. Starting in normal would make the common case — type a command — need a
-        // keystroke first.
         Vi {
             mode: Mode::Insert,
             pending: Pending::None,
@@ -70,6 +63,16 @@ pub enum Outcome {
 }
 
 impl Vi {
+    /// Active operator (`d`, `c`, `y`) awaiting a motion or text object.
+    pub fn pending_operator(&self) -> Option<char> {
+        match self.pending {
+            Pending::Operator(op)
+            | Pending::OperatorFind(op, _)
+            | Pending::OperatorObject(op, _) => Some(op),
+            _ => None,
+        }
+    }
+
     /// The count typed before a command, defaulting to 1, and consumed.
     fn take_count(&mut self) -> usize {
         self.count.take().unwrap_or(1).max(1)

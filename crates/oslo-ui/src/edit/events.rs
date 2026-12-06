@@ -111,6 +111,7 @@ pub struct Tracker {
     before: Before,
     pending: Option<Pending>,
     semantic: SemanticEmitted,
+    last_vi_op: Option<char>,
 }
 
 impl Default for Tracker {
@@ -126,11 +127,24 @@ impl Tracker {
             before: Before::default(),
             pending: None,
             semantic: SemanticEmitted::default(),
+            last_vi_op: None,
         }
     }
 
     pub fn clear_semantic(&mut self) {
         self.semantic = SemanticEmitted::default();
+        self.last_vi_op = None;
+    }
+
+    pub fn sync_vi_op(&mut self, session: &Session, out: &mut impl Write) {
+        if !self.active {
+            return;
+        }
+        let op = session.vi.as_ref().and_then(|v| v.pending_operator());
+        if self.last_vi_op != op {
+            self.last_vi_op = op;
+            semantic_emit::emit_vi_op(out, op);
+        }
     }
 
     pub fn note_drawn(&mut self, session: &Session, placed: &Placed) {
@@ -360,6 +374,14 @@ pub fn classify(
                 Action::Transpose if before.text != after_text => {
                     let (a, b) = swapped_pair(&b_chars, &a_chars);
                     return Some(Pending::Transpose { a, b });
+                }
+                Action::Upper | Action::Lower | Action::Capitalise if before.text != after_text => {
+                    let (start, changed) = diff_insert(&b_chars, &a_chars, after_cursor);
+                    return Some(Pending::EditSpan {
+                        action: "case_word",
+                        start_cursor: start,
+                        text: truncate(&changed),
+                    });
                 }
                 Action::Yank if a_chars.len() > b_chars.len() => {
                     let inserted = inserted_span(&b_chars, &a_chars, before.cursor, after_cursor);

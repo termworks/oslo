@@ -19,6 +19,7 @@ fn run_analyze(
     let suggest_extra = |word: &str| (word == "gti").then(|| "git".to_string());
     let path_exists = |p: &str| p == "existing.txt" || p == "./ok";
     let path_nonempty_file = |p: &str| p == "existing.txt";
+    let var_is_set = |name: &str| matches!(name, "HOME" | "PATH");
     let hooks = AnalyzeHooks {
         ctx: &ctx,
         git_branch,
@@ -29,6 +30,7 @@ fn run_analyze(
         suggest_extra: &suggest_extra,
         path_exists: &path_exists,
         path_nonempty_file: &path_nonempty_file,
+        var_is_set: &var_is_set,
     };
     analyze(line, cursor, &hooks)
 }
@@ -205,6 +207,51 @@ fn detects_pair_match_and_coordinate() {
             char_start: 5,
             char_len: 5,
             text: "{0:1}".into(),
+        })
+    );
+}
+
+#[test]
+fn detects_unset_var_and_operator_after_space() {
+    let unset = run_analyze("echo $MISSING ", 14, true, None);
+    assert_eq!(
+        unset.word_check,
+        Some(WordCheck::UnsetVar {
+            char_start: 5,
+            char_len: 8,
+            name: "MISSING".into(),
+        })
+    );
+    let set = run_analyze("echo $HOME ", 11, true, None);
+    assert_eq!(set.word_check, None);
+    let special = run_analyze("echo $? ", 8, true, None);
+    assert_eq!(special.word_check, None);
+
+    let pipe = run_analyze("echo hi | ", 10, true, None);
+    assert_eq!(
+        pipe.word_check,
+        Some(WordCheck::Operator {
+            char_start: 8,
+            char_len: 1,
+            op: "|".into(),
+        })
+    );
+    let chain = run_analyze("echo hi && ", 11, true, None);
+    assert_eq!(
+        chain.word_check,
+        Some(WordCheck::Operator {
+            char_start: 8,
+            char_len: 2,
+            op: "&&".into(),
+        })
+    );
+    let redir = run_analyze("echo hi >> ", 11, true, None);
+    assert_eq!(
+        redir.word_check,
+        Some(WordCheck::Operator {
+            char_start: 8,
+            char_len: 2,
+            op: ">>".into(),
         })
     );
 }
