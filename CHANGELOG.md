@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.9.10] - 2026-12-06
+
+### <!-- 4 -->⚡ Performance
+
+- Shrink nix binary and gate spark
+
 ## [0.9.9] - 2026-12-06
 
 ### <!-- 1 -->🐛 Bug Fixes
