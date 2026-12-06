@@ -214,6 +214,28 @@ fn encode_word_check(check: &WordCheck, delta_at: &dyn Fn(usize) -> (i32, i32), 
                 json_escape(text),
             ));
         }
+        WordCheck::UnsetVar {
+            char_start,
+            char_len,
+            name,
+        } => {
+            let (dx, dy) = delta_at(*char_start);
+            out.push_str(&format!(
+                "\x1b]1334;event;cmd;{{\"action\":\"unset_var\",\"from_dx\":{dx},\"from_dy\":{dy},\"len\":{char_len},\"name\":\"{}\"}}\x1b\\",
+                json_escape(name),
+            ));
+        }
+        WordCheck::Operator {
+            char_start,
+            char_len,
+            op,
+        } => {
+            let (dx, dy) = delta_at(*char_start);
+            out.push_str(&format!(
+                "\x1b]1334;event;cmd;{{\"action\":\"operator\",\"from_dx\":{dx},\"from_dy\":{dy},\"len\":{char_len},\"op\":\"{}\"}}\x1b\\",
+                json_escape(op),
+            ));
+        }
     }
 }
 
@@ -291,6 +313,17 @@ pub fn emit_vi_mode(out: &mut impl Write, mode: &str) {
         return;
     }
     let seq = format!("\x1b]1334;event;mode;{{\"action\":\"vi\",\"mode\":\"{mode}\"}}\x1b\\");
+    let _ = out.write_all(seq.as_bytes());
+    let _ = out.flush();
+}
+
+/// Emit a vi pending-operator state change (`d`, `c`, `y`, or empty on clear).
+pub fn emit_vi_op(out: &mut impl Write, op: Option<char>) {
+    if !super::enabled() {
+        return;
+    }
+    let label = op.map(|c| c.to_string()).unwrap_or_default();
+    let seq = format!("\x1b]1334;event;mode;{{\"action\":\"vi_op\",\"op\":\"{label}\"}}\x1b\\");
     let _ = out.write_all(seq.as_bytes());
     let _ = out.flush();
 }

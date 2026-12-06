@@ -48,6 +48,16 @@ pub enum WordCheck {
         char_len: usize,
         text: String,
     },
+    UnsetVar {
+        char_start: usize,
+        char_len: usize,
+        name: String,
+    },
+    Operator {
+        char_start: usize,
+        char_len: usize,
+        op: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,6 +126,7 @@ pub struct AnalyzeHooks<'a> {
     pub suggest_extra: &'a dyn Fn(&str) -> Option<String>,
     pub path_exists: &'a dyn Fn(&str) -> bool,
     pub path_nonempty_file: &'a dyn Fn(&str) -> bool,
+    pub var_is_set: &'a dyn Fn(&str) -> bool,
 }
 
 #[derive(Debug, Clone)]

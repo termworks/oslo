@@ -110,6 +110,7 @@ impl super::Session {
                 Some(line) => {
                     let end = line.chars().count();
                     self.buffer.set(&line, end);
+                    self.event_hint = Some("search_accept");
                     changed(true)
                 }
                 None => changed(false),

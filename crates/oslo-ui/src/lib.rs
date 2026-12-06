@@ -210,6 +210,7 @@ impl OsloHelper {
         let path_exists = |raw: &str| edit::semantic::path_exists_on_disk(raw, home_ref);
         let path_nonempty_file =
             |raw: &str| edit::semantic::is_existing_nonempty_file(raw, home_ref);
+        let var_is_set = |name: &str| env.var(name).is_some_and(|v| !v.is_empty());
         let ctx = highlight::Context {
             path: &path,
             is_builtin: &is_builtin,
@@ -226,6 +227,7 @@ impl OsloHelper {
             suggest_extra: &suggest_extra,
             path_exists: &path_exists,
             path_nonempty_file: &path_nonempty_file,
+            var_is_set: &var_is_set,
         };
         edit::semantic::analyze(line, cursor, &hooks)
     }

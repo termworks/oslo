@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.9.5] - 2026-12-06
+
+### <!-- 0 -->⛰️  Features
+
+- Emit var, operator, and vi-op events
+
 ## [0.9.4] - 2026-12-06
 
 ### <!-- 0 -->⛰️  Features

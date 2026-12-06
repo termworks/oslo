@@ -51,6 +51,7 @@ impl Session {
         self.buffer
             .set(&chars.into_iter().collect::<String>(), start + len);
         self.last_arg = Some(LastArg { back, start, len });
+        self.event_hint = Some("recall_arg");
         true
     }
 

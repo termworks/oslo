@@ -50,8 +50,26 @@ pub(super) fn check_word_before_cursor(
         .iter()
         .position(|sp| sp.char_start + sp.char_len == word_end && sp.role != Role::Plain)?;
     let sp = &spans[idx];
-    if sp.text.is_empty() || matches!(sp.role, Role::Operator | Role::End | Role::Comment) {
+    if sp.text.is_empty() || sp.role == Role::Comment {
         return None;
+    }
+
+    if sp.role == Role::Operator
+        || sp.role == Role::Redirection
+        || (sp.role == Role::End && sp.text == "&")
+    {
+        return Some(WordCheck::Operator {
+            char_start: sp.char_start,
+            char_len: sp.char_len,
+            op: truncate_str(sp.text, 8),
+        });
+    }
+    if sp.role == Role::End {
+        return None;
+    }
+
+    if let Some(check) = check_unset_var(spans, idx, hooks) {
+        return Some(check);
     }
 
     if cmd_indices.contains(&idx) {
@@ -415,6 +433,54 @@ fn check_missing_path_arg(
         });
     }
     None
+}
+
+fn check_unset_var(
+    spans: &[PosSpan<'_>],
+    idx: usize,
+    hooks: &AnalyzeHooks<'_>,
+) -> Option<WordCheck> {
+    let sp = &spans[idx];
+    let var_sp = if sp.role == Role::Variable {
+        sp
+    } else if sp.role == Role::DoubleQuote
+        && sp.text == "\""
+        && idx > 0
+        && spans[idx - 1].role == Role::Variable
+    {
+        &spans[idx - 1]
+    } else {
+        return None;
+    };
+    let name = simple_var_name(var_sp.text)?;
+    if !(hooks.var_is_set)(name) {
+        return Some(WordCheck::UnsetVar {
+            char_start: var_sp.char_start,
+            char_len: var_sp.char_len,
+            name: truncate_str(name, 48),
+        });
+    }
+    None
+}
+
+fn simple_var_name(raw: &str) -> Option<&str> {
+    let inner = if let Some(rest) = raw.strip_prefix("${") {
+        rest.strip_suffix('}')?
+    } else {
+        raw.strip_prefix('$')?
+    };
+    if inner.is_empty() || inner == "_" {
+        return None;
+    }
+    let mut chars = inner.chars();
+    let first = chars.next()?;
+    if !(first.is_ascii_alphabetic() || first == '_') {
+        return None;
+    }
+    if !chars.all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return None;
+    }
+    Some(inner)
 }
 
 fn strip_quotes(s: &str) -> &str {
