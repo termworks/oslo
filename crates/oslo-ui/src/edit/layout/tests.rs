@@ -124,9 +124,7 @@ fn the_right_prompt_is_flush_right() {
     let mut r = row("$ ", "ls", 2, 20);
     r.right = "main";
     let p = place(&r);
-    // "$ ls" is 4 cells, "main" is 4, so 12 spaces between them fills 20 columns exactly.
-    assert_eq!(p.text, format!("$ ls{}main", " ".repeat(12)));
-    assert_eq!(display_width(&p.text), 20);
+    assert_eq!(p.text, "$ ls\x1b[17Gmain");
 }
 
 /// **When it does not fit it is not drawn.** Wrapping the right prompt onto the next row, or

@@ -142,7 +142,8 @@ pub fn place(row: &Row) -> Placed {
         // Strictly less, so there is always at least one blank column between the line and the
         // right prompt. Equal would let them touch, which reads as one run of text.
         if right_cells < cols - used {
-            out.push_str(&" ".repeat(cols - used - right_cells));
+            let col = cols - right_cells + 1;
+            out.push_str(&format!("\x1b[{col}G"));
             out.push_str(row.right);
         }
     }

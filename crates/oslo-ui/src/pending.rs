@@ -91,6 +91,10 @@ thread_local! {
 }
 
 /// Ask for a turn in `after`, unless something already wants one sooner.
+pub fn clear_wake() {
+    WAKE_AT.with(|at| at.set(None));
+}
+
 pub fn wake_in(after: std::time::Duration) {
     WAKE_AT.with(|at| {
         let want = std::time::Instant::now() + after;

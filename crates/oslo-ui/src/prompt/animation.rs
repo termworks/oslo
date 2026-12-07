@@ -71,7 +71,7 @@ pub fn animate_in(after: Duration) {
     // The deadline is simply never armed. `tick_due` is therefore never due, the wait goes back to
     // blocking on a key, and the prompt is rendered once per prompt — which is what a terminal that
     // cannot draw wanted from the start.
-    if !crate::term::draws() {
+    if !crate::term::draws() || !crate::prompt::focused() {
         return;
     }
     schedule(after);
@@ -105,6 +105,7 @@ pub fn tick_due() -> bool {
 /// Forget any pending frame. For the moment a line is accepted, and for tests.
 pub fn settle() {
     NEXT.with(|next| next.set(None));
+    crate::pending::clear_wake();
 }
 
 #[cfg(test)]
