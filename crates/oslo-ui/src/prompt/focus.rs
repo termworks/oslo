@@ -13,6 +13,9 @@ pub fn focused() -> bool {
 pub fn set_focused(value: bool) -> bool {
     let prev = FOCUSED.swap(value, Ordering::Relaxed);
     if prev != value {
+        if !value {
+            super::animation::settle();
+        }
         super::invalidate();
         true
     } else {

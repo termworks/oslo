@@ -33,4 +33,9 @@ fn a_tick_is_due_once_and_never_says_the_content_changed() {
 
     settle();
     assert!(!tick_due());
+
+    crate::prompt::set_focused(false);
+    animate_in(Duration::from_millis(0));
+    assert!(!tick_due(), "unfocused terminal must not arm animation");
+    crate::prompt::set_focused(true);
 }

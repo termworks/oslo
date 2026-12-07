@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.9.11] - 2026-12-07
+
+### <!-- 1 -->🐛 Bug Fixes
+
+- Pause idle anim and use CHA right
+
 ## [0.9.10] - 2026-12-06
 
 ### <!-- 4 -->⚡ Performance
