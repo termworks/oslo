@@ -10,11 +10,35 @@
 //! afford to run before *every* prompt is that the common answer is "nothing to do". Read together
 //! that is obvious; read spread through the loop it looks like six unrelated costs.
 
-use super::super::{arrival, integration, stored, timing};
+use super::super::{arrival, client_env, integration, stored, timing};
 use crate::lua::LuaEngine;
 use crate::lua::api::hooks;
 use oslo_shell::Environment;
 use std::sync::{Arc, Mutex};
+
+/// Shared live-refresh caches polled at prompt, pre-command, and idle wakes.
+pub(super) struct SyncState {
+    pub(super) macros: Arc<Mutex<stored::Held>>,
+    pub(super) client_env: Arc<Mutex<client_env::Held>>,
+}
+
+impl SyncState {
+    pub(super) fn install(env: &Arc<Mutex<Environment>>) -> Self {
+        Self {
+            macros: Arc::new(Mutex::new(stored::install(env))),
+            client_env: Arc::new(Mutex::new(client_env::install(env))),
+        }
+    }
+
+    pub(super) fn refresh_for_command(&self, env: &Arc<Mutex<Environment>>) {
+        if let Ok(mut held) = self.macros.lock() {
+            stored::refresh(env, &mut held);
+        }
+        if let Ok(mut held) = self.client_env.lock() {
+            client_env::refresh(env, &mut held);
+        }
+    }
+}
 
 /// Bring the session up to date, then let a config draw what it wants to.
 ///
@@ -22,7 +46,7 @@ use std::sync::{Arc, Mutex};
 pub(super) fn each_prompt(
     env: &Arc<Mutex<Environment>>,
     lua: &LuaEngine,
-    macros_held: &Mutex<stored::Held>,
+    sync: &SyncState,
     settled: &mut String,
     last_status: i32,
 ) {
@@ -53,10 +77,18 @@ pub(super) fn each_prompt(
     });
 
     timing::phase("macros", || {
-        if let Ok(mut held) = macros_held.lock()
+        if let Ok(mut held) = sync.macros.lock()
             && stored::refresh(env, &mut held)
         {
             oslo_ui::edit::events::Tracker::emit_sync("macros");
+        }
+    });
+
+    timing::phase("client-env", || {
+        if let Ok(mut held) = sync.client_env.lock()
+            && client_env::refresh(env, &mut held)
+        {
+            oslo_ui::edit::events::Tracker::emit_sync("client-env");
         }
     });
 
