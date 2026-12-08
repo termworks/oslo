@@ -15,6 +15,7 @@
 //! * `tracking` — what that loop hands [`oslo_base::track`] instead of discarding.
 
 mod arrival;
+mod client_env;
 pub mod config;
 #[cfg(feature = "direnv")]
 mod environments;

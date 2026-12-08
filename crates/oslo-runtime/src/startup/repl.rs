@@ -132,7 +132,7 @@ pub fn run_repl(login: bool, no_rc: bool, no_profile: bool) -> ! {
     // name is the one that counts — applied to sources rather than to lines. See `startup::stored`.
     // Behind an `Arc<Mutex<…>>` because the idle servicer below shares it: two places re-read the
     // macro store, and both must advance the same record of what this shell has applied.
-    let macros_held = Arc::new(Mutex::new(super::stored::install(&env_struct)));
+    let sync_state = before::SyncState::install(&env_struct);
     plugins::start();
     // A script that declares its arguments completes them. Registered after the config so
     // `oslo.completion.sources` can name it and a provider of the same name can replace it.
@@ -209,7 +209,7 @@ pub fn run_repl(login: bool, no_rc: bool, no_profile: bool) -> ! {
     let mut last_status = 0;
     let mut eof_count = 0usize;
 
-    super::servicing::install(&env_struct, &macros_held);
+    super::servicing::install(&env_struct, &sync_state.macros, &sync_state.client_env);
     // Armed *after* the servicer, and only here: both checks want an interactive shell that has
     // somewhere to deliver the news. A script reaps at its command boundaries and has no editor to
     // wake, so the signal would buy it nothing and cost it an interrupted `read` in every library
@@ -242,7 +242,7 @@ pub fn run_repl(login: bool, no_rc: bool, no_profile: bool) -> ! {
 
         // Six phases that reconcile the session with whatever changed while it was busy. See
         // `before`, which is where the argument for running all of them before every prompt is.
-        before::each_prompt(&env_struct, &lua, &macros_held, &mut settled, last_status);
+        before::each_prompt(&env_struct, &lua, &sync_state, &mut settled, last_status);
 
         let mut interaction = oslo_ui::marks::Interaction::begin();
         match read_command(
@@ -295,9 +295,7 @@ pub fn run_repl(login: bool, no_rc: bool, no_profile: bool) -> ! {
                 // Without this, `oslo macros add --var X=1` in one terminal and `echo $X` in
                 // another shows the old value once and the new one from then on — the worst
                 // possible behaviour, since it looks like it works and does not.
-                if let Ok(mut held) = macros_held.lock() {
-                    super::stored::refresh(&env_struct, &mut held);
-                }
+                sync_state.refresh_for_command(&env_struct);
                 // Read here rather than below because the hook is told it: a `preexec` handler
                 // that logs where a command ran needs the directory it started in, and asking for
                 // it from inside the handler would answer after any `cd` the last command did.

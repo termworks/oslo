@@ -16,9 +16,14 @@ use oslo_shell::env::Environment;
 use std::sync::{Arc, Mutex};
 
 /// Install the servicer. Called once, before anything can finish on a thread.
-pub fn install(env: &Arc<Mutex<Environment>>, macros: &Arc<Mutex<super::stored::Held>>) {
+pub fn install(
+    env: &Arc<Mutex<Environment>>,
+    macros: &Arc<Mutex<super::stored::Held>>,
+    client_env: &Arc<Mutex<super::client_env::Held>>,
+) {
     let serviced = Arc::clone(env);
     let held_for_service = Arc::clone(macros);
+    let client_env_for_service = Arc::clone(client_env);
     oslo_base::background::install_deadline(crate::lua::api::timer::next_due_in_ms);
     // Before anything can finish on a thread, so the descriptor is in the set the first wait polls.
     oslo_base::background::arm();
@@ -32,6 +37,10 @@ pub fn install(env: &Arc<Mutex<Environment>>, macros: &Arc<Mutex<super::stored::
         // nothing more.
         let changed = match held_for_service.lock() {
             Ok(mut held) => super::stored::refresh(&serviced, &mut held),
+            Err(_) => false,
+        };
+        let env_changed = match client_env_for_service.lock() {
+            Ok(mut held) => super::client_env::refresh(&serviced, &mut held),
             Err(_) => false,
         };
         // A directory a connected peer asked for — see `lua::api::live::queued` for why it is
@@ -54,9 +63,9 @@ pub fn install(env: &Arc<Mutex<Environment>>, macros: &Arc<Mutex<super::stored::
         // "after" end)` changes what the prompt function returns, and without this the prompt was
         // rebuilt only when a *universal variable* had also changed — so the new prompt appeared
         // whenever something else happened to invalidate, and not otherwise.
-        if changed || fired || moved {
+        if changed || env_changed || fired || moved {
             oslo_ui::prompt::invalidate();
         }
-        changed || fired || moved
+        changed || env_changed || fired || moved
     });
 }
