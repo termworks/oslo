@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.9.12] - 2026-12-08
+
+### <!-- 0 -->⛰️  Features
+
+- Live refresh HEXE_CLIENT_ENV vars
+
 ## [0.9.11] - 2026-12-07
 
 ### <!-- 1 -->🐛 Bug Fixes
