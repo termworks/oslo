@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.9.14] - 2026-12-10
+
+### <!-- 1 -->🐛 Bug Fixes
+
+- Avoid deadlock on locked env refresh
+
 ## [0.9.13] - 2026-12-10
 
 ### <!-- 7 -->⚙️ Miscellaneous Tasks

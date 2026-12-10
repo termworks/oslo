@@ -22,7 +22,7 @@ pub(super) fn install(env: &Arc<Mutex<Environment>>) -> Held {
 /// Re-read `$HEXE_CLIENT_ENV` when its metadata changes, returning true if any binding changed.
 pub(super) fn refresh(env: &Arc<Mutex<Environment>>, held: &mut Held) -> bool {
     let path = {
-        let Ok(guard) = env.lock() else {
+        let Ok(guard) = env.try_lock() else {
             return false;
         };
         match guard.get_var("HEXE_CLIENT_ENV") {
@@ -42,12 +42,11 @@ pub(super) fn refresh(env: &Arc<Mutex<Environment>>, held: &mut Held) -> bool {
         return false;
     };
 
-    held.path = path;
-    held.stamp = Some(stamp);
-
-    let Ok(mut guard) = env.lock() else {
+    let Ok(mut guard) = env.try_lock() else {
         return false;
     };
+    held.path = path;
+    held.stamp = Some(stamp);
     apply(&mut guard, &contents)
 }
 
@@ -115,6 +114,27 @@ mod tests {
         let tmp = path.with_extension("tmp");
         std::fs::write(&tmp, content).expect("write tmp");
         std::fs::rename(&tmp, path).expect("rename snapshot");
+    }
+
+    #[test]
+    fn refresh_skips_without_deadlocking_when_env_is_locked() {
+        let path = unique_path("busy");
+        let path_str = path.to_string_lossy().into_owned();
+        write_atomic(&path, "WAYLAND_DISPLAY=wayland-9\n");
+
+        let env = Arc::new(Mutex::new(Environment::new()));
+        let mut held = Held::default();
+        {
+            let mut guard = env.lock().expect("lock env");
+            guard.set_var("HEXE_CLIENT_ENV", &path_str, true);
+            assert!(!refresh(&env, &mut held));
+        }
+        assert!(refresh(&env, &mut held));
+        assert_eq!(
+            env.lock().expect("lock env").get_var("WAYLAND_DISPLAY"),
+            Some("wayland-9")
+        );
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
