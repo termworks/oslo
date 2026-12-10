@@ -199,7 +199,7 @@ not published to the cache unless they are also tagged with a matching release t
 
 #### Publishing setup
 
-`.muros.lua` configures [build.bresilla.com](https://build.bresilla.com/) to build
+`.cast.lua` configures [build.bresilla.com](https://build.bresilla.com/) to build
 both variants (`oslo` and `oslo-minimal`) for `x86_64-linux` and `aarch64-linux`
 on every `v*` release tag, push them to the `bresilla` cache, and update their
 `{name}-{system}` pins.
