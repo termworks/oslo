@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.10.1] - 2026-12-11
+
+### <!-- 4 -->⚡ Performance
+
+- Optimize store writes and exit
+
 ## [0.10.0] - 2026-12-11
 
 ### <!-- 0 -->⛰️  Features
