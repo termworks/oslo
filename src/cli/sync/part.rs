@@ -8,7 +8,6 @@
 //! of sealed files for secrets — and that difference is confined to [`snapshot_of`] and
 //! [`absorb`].
 
-use super::ssh::{agree, over_ssh};
 use oslo::track::{Track, sync_files};
 use std::path::PathBuf;
 
@@ -43,16 +42,6 @@ impl Part {
     }
 }
 
-/// Everything, in the order it is reported.
-pub fn every() -> Vec<Part> {
-    vec![
-        Part::History,
-        Part::Macros,
-        #[cfg(feature = "secrets")]
-        Part::Secrets,
-    ]
-}
-
 pub fn named(word: &str) -> Option<Part> {
     match word {
         "history" => Some(Part::History),
@@ -61,59 +50,6 @@ pub fn named(word: &str) -> Option<Part> {
         "secrets" | "secret" => Some(Part::Secrets),
         _ => None,
     }
-}
-
-/// Sync every named part with `remote`, under the profile named.
-///
-/// **The fingerprints are checked once, for all of them.** The profile key is what says these two
-/// machines are the same person's, and a per-part check would ask the same question three times.
-pub fn named_profile(
-    remote: &str,
-    wanted: &[Part],
-    profile: &str,
-    dry_run: bool,
-) -> Result<(), String> {
-    agree(remote, profile)?;
-
-    for part in wanted {
-        one(remote, *part, profile, dry_run)?;
-    }
-    if dry_run {
-        println!("dry run — nothing was written on either side");
-    }
-    Ok(())
-}
-
-/// Ask, merge, report, hand back.
-fn one(remote: &str, part: Part, profile: &str, dry_run: bool) -> Result<(), String> {
-    let held = tempfile::Builder::new()
-        .prefix("oslo-sync-")
-        .tempdir()
-        .map_err(|e| format!("no temporary directory: {e}"))?;
-    let theirs = held.path().join("theirs");
-
-    let answered = over_ssh(remote, &["profile", "send", part.word(), profile], None)?;
-    let snapshot = off_the_wire(remote, part, &answered)?;
-    absorb(part, &theirs, &snapshot)?;
-
-    let moved = merge_into(part, &theirs, profile, dry_run)?;
-    // Said before the far end is written to, so the line a person reads is in the order the work
-    // happened rather than after a round trip that may take a while.
-    report::say(part, &moved);
-
-    if dry_run {
-        return Ok(());
-    }
-    // Merged again over there rather than dropped on top, so anything recorded on that machine
-    // while this was running survives.
-    let merged = on_the_wire(part, &snapshot_of(part, &theirs)?);
-    // What it prints is deliberately nothing — see [`report::say_far`].
-    over_ssh(
-        remote,
-        &["profile", "receive", part.word(), profile],
-        Some(&merged),
-    )?;
-    Ok(())
 }
 
 /// What every answer from the far end begins with, so that a stale oslo cannot be mistaken for an
@@ -219,18 +155,6 @@ pub fn history_path(name: &str) -> Result<PathBuf, String> {
     oslo::track::profile::profile_dir(data.as_deref(), home.as_deref(), name)
         .map(|dir| dir.join("hist.db"))
         .ok_or_else(|| "no $XDG_DATA_HOME and no $HOME, so there is no store".to_string())
-}
-
-/// One part of this machine, as bytes to send.
-fn snapshot_of(part: Part, from: &std::path::Path) -> Result<Vec<u8>, String> {
-    match part {
-        Part::History => std::fs::read(from.join("hist.db"))
-            .map_err(|e| format!("{}: {e}", from.join("hist.db").display())),
-        Part::Macros => std::fs::read(from.join("macros.db"))
-            .map_err(|e| format!("{}: {e}", from.join("macros.db").display())),
-        #[cfg(feature = "secrets")]
-        Part::Secrets => bundle::pack(&from.join("secrets")),
-    }
 }
 
 /// The other way: bytes that arrived, laid out where a merge can read them.

@@ -197,6 +197,161 @@ fn write(store: &Store, entry: &Entry) -> Result<(), String> {
     )
 }
 
+struct ScratchDir(std::path::PathBuf);
+
+impl ScratchDir {
+    fn new(prefix: &str) -> Result<Self, String> {
+        let mut nonce = [0u8; 8];
+        getrandom::fill(&mut nonce).map_err(|e| format!("no randomness: {e}"))?;
+        let suffix: String = nonce.iter().map(|b| format!("{b:02x}")).collect();
+        let path = std::env::temp_dir().join(format!("{prefix}{}-{suffix}", std::process::id()));
+        crate::private::directory(&path)?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Snapshot every macro (including scripts from `scripts_ledger`) as `(key, Stamp, raw_bytes)`.
+pub fn sync_snapshot(
+    db_path: &std::path::Path,
+    scripts_ledger: Option<&std::path::Path>,
+) -> Result<std::collections::BTreeMap<String, (crate::track::stamp::Stamp, Vec<u8>)>, String> {
+    sync_snapshot_opt(db_path, scripts_ledger, false)
+}
+
+/// Snapshot every macro (including scripts), optionally persisting script ledger stamps when `!dry_run`.
+pub fn sync_snapshot_opt(
+    db_path: &std::path::Path,
+    scripts_ledger: Option<&std::path::Path>,
+    persist_ledger: bool,
+) -> Result<std::collections::BTreeMap<String, (crate::track::stamp::Stamp, Vec<u8>)>, String> {
+    let mut out = std::collections::BTreeMap::new();
+    let non_script: Vec<Kind> = Kind::every()
+        .iter()
+        .copied()
+        .filter(|k| *k != Kind::Script)
+        .collect();
+    if db_path.exists() {
+        let store = Store::open(db_path)
+            .ok_or_else(|| format!("{}: cannot open macro store", db_path.display()))?;
+        for (kind, name) in names(&store, &non_script) {
+            if let Some(entry) = stored(&store, kind, &name) {
+                let id = key(kind, &name);
+                let raw = encode(&entry).into_bytes();
+                out.insert(id, (entry.stamp, raw));
+            }
+        }
+    }
+    if let Some(ledger_path) = scripts_ledger {
+        let held = ScratchDir::new("oslo-script-snap-")?;
+        let scratch = Store::open(&held.0.join("scripts.db"))
+            .ok_or_else(|| "cannot open scratch script store".to_string())?;
+        ledger::stamp_into_with(&scratch, ledger_path)?;
+        if persist_ledger {
+            ledger::record_with(&scratch, ledger_path)?;
+        }
+        for (kind, name) in names(&scratch, &[Kind::Script]) {
+            if let Some(entry) = stored(&scratch, kind, &name) {
+                let id = key(kind, &name);
+                let raw = encode(&entry).into_bytes();
+                out.insert(id, (entry.stamp, raw));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Apply incoming macro/script records into `db_path` (and `scripts_ledger` for `script/*` keys).
+pub fn apply_records(
+    db_path: &std::path::Path,
+    scripts_ledger: Option<&std::path::Path>,
+    incoming: &[(String, Vec<u8>)],
+    dry_run: bool,
+) -> Result<(usize, usize, usize), String> {
+    let mut added = 0usize;
+    let mut updated = 0usize;
+    let mut deleted = 0usize;
+
+    let mut db_entries: Vec<Entry> = Vec::new();
+    let mut script_entries: Vec<Entry> = Vec::new();
+    for (id, raw) in incoming {
+        let Some((kind_word, name)) = id.split_once('/') else {
+            continue;
+        };
+        let Some(kind) = Kind::named(kind_word) else {
+            continue;
+        };
+        let Ok(text) = std::str::from_utf8(raw) else {
+            continue;
+        };
+        let Some(entry) = super::decode(kind, name, text) else {
+            continue;
+        };
+        if kind == Kind::Script {
+            script_entries.push(entry);
+        } else {
+            db_entries.push(entry);
+        }
+    }
+
+    if !db_entries.is_empty() {
+        let store = Store::open(db_path)
+            .ok_or_else(|| format!("{}: cannot open macro store", db_path.display()))?;
+        let mut touched = false;
+        for entry in &db_entries {
+            let ours = stored(&store, entry.kind, &entry.name);
+            if settle(ours.as_ref().map(|e| &e.stamp), Some(&entry.stamp)) == Verdict::Theirs {
+                match (ours.as_ref(), entry.stamp.deleted) {
+                    (None, false) => added += 1,
+                    (Some(prev), true) if !prev.stamp.deleted => deleted += 1,
+                    _ => updated += 1,
+                }
+                if !dry_run {
+                    write(&store, entry)?;
+                    touched = true;
+                }
+            }
+        }
+        if touched && !dry_run && super::database().as_deref() == Some(db_path) {
+            let _ = super::publish(&store);
+        }
+    }
+
+    if !script_entries.is_empty()
+        && let Some(ledger_path) = scripts_ledger
+    {
+        let held = ScratchDir::new("oslo-script-apply-")?;
+        let scratch = Store::open(&held.0.join("scripts.db"))
+            .ok_or_else(|| "cannot open scratch script store".to_string())?;
+        ledger::stamp_into_with(&scratch, ledger_path)?;
+        let mut touched = false;
+        for entry in &script_entries {
+            let ours = stored(&scratch, Kind::Script, &entry.name);
+            if settle(ours.as_ref().map(|e| &e.stamp), Some(&entry.stamp)) == Verdict::Theirs {
+                match (ours.as_ref(), entry.stamp.deleted) {
+                    (None, false) => added += 1,
+                    (Some(prev), true) if !prev.stamp.deleted => deleted += 1,
+                    _ => updated += 1,
+                }
+                if !dry_run {
+                    write(&scratch, entry)?;
+                    touched = true;
+                }
+            }
+        }
+        if touched && !dry_run {
+            ledger::absorb_with(&scratch, ledger_path)?;
+        }
+    }
+
+    Ok((added, updated, deleted))
+}
+
 #[cfg(test)]
 #[path = "sync/tests.rs"]
 mod tests;

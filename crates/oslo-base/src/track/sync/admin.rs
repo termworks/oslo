@@ -36,6 +36,44 @@ impl Track {
             .read(|reader| decode_event(id, &reader.get(Tree::SyncEvent, &event_key(id))?))
     }
 
+    /// Every event id and stamp in `SyncEvent`, sorted by hex event id for RBSR.
+    pub fn sync_stamps(&self) -> Vec<(String, Stamp)> {
+        let mut out = self
+            .store
+            .read(|reader| {
+                Some(reader.collect(Tree::SyncEvent, &Span::all(), |key, value| {
+                    let id = EventId(key.try_into().ok()?);
+                    let event = decode_event(id, value)?;
+                    Some((id.to_string(), event.mark()))
+                }))
+            })
+            .unwrap_or_default();
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    }
+
+    /// Raw encoded `SyncEvent` payloads for the requested hex event ids.
+    pub fn read_sync_records(&self, ids: &[String]) -> Vec<(String, Stamp, Vec<u8>)> {
+        self.store
+            .read(|reader| {
+                let mut out = Vec::with_capacity(ids.len());
+                for hex_id in ids {
+                    let Ok(id) = hex_id.parse::<EventId>() else {
+                        continue;
+                    };
+                    let Some(raw) = reader.get(Tree::SyncEvent, &event_key(id)) else {
+                        continue;
+                    };
+                    let Some(event) = decode_event(id, &raw) else {
+                        continue;
+                    };
+                    out.push((hex_id.clone(), event.mark(), raw));
+                }
+                Some(out)
+            })
+            .unwrap_or_default()
+    }
+
     pub fn history_status(&self) -> HistoryStatus {
         history_status_of(&self.store).unwrap_or_default()
     }

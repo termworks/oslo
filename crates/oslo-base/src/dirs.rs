@@ -234,12 +234,7 @@ pub fn unmark(name: &str) -> Result<bool, String> {
 }
 
 /// Replace the file, atomically.
-///
-/// Written beside the real file and renamed onto it, so a shell reading concurrently sees either
-/// the whole old set or the whole new one — never the half a crash or a full disk left behind.
-fn write_marks(marks: &[(String, String)]) -> Result<(), String> {
-    let path =
-        marks_file().ok_or("no $XDG_DATA_HOME and no $HOME, so there is nowhere to keep marks")?;
+fn write_marks_at(path: &std::path::Path, marks: &[(String, String)]) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
@@ -252,7 +247,240 @@ fn write_marks(marks: &[(String, String)]) -> Result<(), String> {
     file.sync_all()
         .map_err(|e| format!("{}: {e}", temporary.display()))?;
     drop(file);
-    std::fs::rename(&temporary, &path).map_err(|e| format!("{}: {e}", path.display()))
+    std::fs::rename(&temporary, path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn write_marks(marks: &[(String, String)]) -> Result<(), String> {
+    let path =
+        marks_file().ok_or("no $XDG_DATA_HOME and no $HOME, so there is nowhere to keep marks")?;
+    write_marks_at(&path, marks)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkRecord {
+    pub name: String,
+    pub path: String,
+    pub stamp: crate::track::stamp::Stamp,
+}
+
+#[derive(Debug, Clone)]
+struct MarkLedgerRow {
+    stamp: crate::track::stamp::Stamp,
+    fingerprint: String,
+}
+
+pub fn marks_ledger_path(marks_path: &std::path::Path) -> PathBuf {
+    marks_path.with_extension("ledger")
+}
+
+fn read_marks_raw(path: &std::path::Path) -> std::collections::BTreeMap<String, String> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return std::collections::BTreeMap::new();
+    };
+    text.lines()
+        .filter_map(|line| line.split_once('\t'))
+        .filter(|(name, p)| valid_mark_name(name) && !p.is_empty())
+        .map(|(name, p)| (name.to_string(), p.to_string()))
+        .collect()
+}
+
+fn mark_digest(path: &str) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(path.as_bytes());
+    hasher.finalize().into()
+}
+
+fn mark_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn mark_unhex16(text: &str) -> Option<[u8; 16]> {
+    if text.len() != 32 {
+        return None;
+    }
+    let mut out = [0u8; 16];
+    for (i, slot) in out.iter_mut().enumerate() {
+        *slot = u8::from_str_radix(text.get(i * 2..i * 2 + 2)?, 16).ok()?;
+    }
+    Some(out)
+}
+
+fn load_mark_ledger(path: &std::path::Path) -> std::collections::BTreeMap<String, MarkLedgerRow> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return std::collections::BTreeMap::new();
+    };
+    let mut out = std::collections::BTreeMap::new();
+    for line in text.lines() {
+        let mut fields = line.split(' ');
+        let Some(name) = fields.next() else { continue };
+        let Some(rev) = fields.next().and_then(|s| s.parse::<u64>().ok()) else {
+            continue;
+        };
+        let Some(deleted) = fields.next().map(|s| s == "dead") else {
+            continue;
+        };
+        let Some(tie) = fields.next().and_then(mark_unhex16) else {
+            continue;
+        };
+        let Some(fp) = fields.next() else { continue };
+        out.insert(
+            name.to_string(),
+            MarkLedgerRow {
+                stamp: crate::track::stamp::Stamp {
+                    revision: rev,
+                    deleted,
+                    tie_breaker: tie,
+                },
+                fingerprint: fp.to_string(),
+            },
+        );
+    }
+    out
+}
+
+fn save_mark_ledger(
+    path: &std::path::Path,
+    rows: &std::collections::BTreeMap<String, MarkLedgerRow>,
+) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
+    let mut body = String::new();
+    for (name, row) in rows {
+        body.push_str(&format!(
+            "{name} {} {} {} {}\n",
+            row.stamp.revision,
+            if row.stamp.deleted { "dead" } else { "live" },
+            mark_hex(&row.stamp.tie_breaker),
+            row.fingerprint
+        ));
+    }
+    let tmp = path.with_extension("ledger.tmp");
+    std::fs::write(&tmp, body).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Reconcile the plain `marks` file against `marks.ledger`, returning every stamped mark & tombstone.
+pub fn sync_marks_snapshot(
+    marks_path: &std::path::Path,
+    ledger_path: &std::path::Path,
+) -> std::collections::BTreeMap<String, MarkRecord> {
+    let present = read_marks_raw(marks_path);
+    let ledger = load_mark_ledger(ledger_path);
+    let mut out = std::collections::BTreeMap::new();
+    for (name, path) in &present {
+        let digest = mark_digest(path);
+        let fp = mark_hex(&digest);
+        let mut tie = [0u8; 16];
+        tie.copy_from_slice(&digest[..16]);
+        let stamp = match ledger.get(name) {
+            Some(row) if !row.stamp.deleted && row.fingerprint == fp => row.stamp,
+            known => crate::track::stamp::Stamp {
+                revision: known
+                    .map(|r| r.stamp.revision.saturating_add(1))
+                    .unwrap_or(1)
+                    .min(crate::track::stamp::MAX_REVISION),
+                deleted: false,
+                tie_breaker: tie,
+            },
+        };
+        out.insert(
+            name.clone(),
+            MarkRecord {
+                name: name.clone(),
+                path: path.clone(),
+                stamp,
+            },
+        );
+    }
+    for (name, row) in &ledger {
+        if out.contains_key(name) {
+            continue;
+        }
+        let stamp = if row.stamp.deleted {
+            row.stamp
+        } else {
+            crate::track::stamp::Stamp {
+                revision: row
+                    .stamp
+                    .revision
+                    .saturating_add(1)
+                    .min(crate::track::stamp::MAX_REVISION),
+                deleted: true,
+                tie_breaker: row.stamp.tie_breaker,
+            }
+        };
+        out.insert(
+            name.clone(),
+            MarkRecord {
+                name: name.clone(),
+                path: String::new(),
+                stamp,
+            },
+        );
+    }
+    out
+}
+
+/// Apply incoming stamped marks into `marks_path` + `ledger_path` using the shared stamp rule.
+pub fn apply_marks_sync(
+    marks_path: &std::path::Path,
+    ledger_path: &std::path::Path,
+    incoming: &[MarkRecord],
+    dry_run: bool,
+) -> Result<(usize, usize, usize), String> {
+    use crate::track::stamp::{Verdict, settle};
+    let mut current = sync_marks_snapshot(marks_path, ledger_path);
+    let mut added = 0usize;
+    let mut updated = 0usize;
+    let mut deleted = 0usize;
+    let mut changed = false;
+
+    for inc in incoming {
+        if !valid_mark_name(&inc.name) || !inc.stamp.is_real() {
+            continue;
+        }
+        let ours = current.get(&inc.name).map(|r| &r.stamp);
+        if settle(ours, Some(&inc.stamp)) == Verdict::Theirs {
+            match (current.get(&inc.name), inc.stamp.deleted) {
+                (None, false) => added += 1,
+                (Some(prev), true) if !prev.stamp.deleted => deleted += 1,
+                _ => updated += 1,
+            }
+            current.insert(inc.name.clone(), inc.clone());
+            changed = true;
+        }
+    }
+
+    if dry_run || (!changed && ledger_path.exists()) {
+        return Ok((added, updated, deleted));
+    }
+
+    let mut live: Vec<(String, String)> = current
+        .values()
+        .filter(|r| !r.stamp.deleted && !r.path.is_empty())
+        .map(|r| (r.name.clone(), r.path.clone()))
+        .collect();
+    live.sort();
+    write_marks_at(marks_path, &live)?;
+
+    let mut ledger_rows = std::collections::BTreeMap::new();
+    for (name, rec) in &current {
+        ledger_rows.insert(
+            name.clone(),
+            MarkLedgerRow {
+                stamp: rec.stamp,
+                fingerprint: if rec.stamp.deleted {
+                    "-".to_string()
+                } else {
+                    mark_hex(&mark_digest(&rec.path))
+                },
+            },
+        );
+    }
+    save_mark_ledger(ledger_path, &ledger_rows)?;
+    Ok((added, updated, deleted))
 }
 
 #[cfg(test)]

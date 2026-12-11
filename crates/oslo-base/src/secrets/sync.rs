@@ -273,6 +273,123 @@ fn count(report: &mut SecretReport, absent: bool, deleted: bool, on_the_left: bo
     }
 }
 
+/// Discover every secret store directory under `oslo_data_dir`: `user`, named `stores/*`, and `plugins/*.secrets`.
+pub fn discover_store_dirs(
+    oslo_data_dir: &Path,
+) -> std::collections::BTreeMap<String, std::path::PathBuf> {
+    let mut dirs = std::collections::BTreeMap::new();
+    let user_dir = oslo_data_dir.join("secrets");
+    if user_dir.is_dir() {
+        dirs.insert(super::USER.to_string(), user_dir);
+    }
+    if let Ok(entries) = std::fs::read_dir(oslo_data_dir.join("stores")) {
+        for entry in entries.flatten() {
+            if entry.file_type().is_ok_and(|t| t.is_dir())
+                && let Ok(name) = entry.file_name().into_string()
+                && super::conf::valid_store_name(&name).is_ok()
+            {
+                dirs.insert(name, entry.path());
+            }
+        }
+    }
+    if let Ok(entries) = std::fs::read_dir(oslo_data_dir.join("plugins")) {
+        for entry in entries.flatten() {
+            if entry.file_type().is_ok_and(|t| t.is_dir())
+                && let Ok(fname) = entry.file_name().into_string()
+                && let Some(plugin) = fname.strip_suffix(".secrets")
+                && !plugin.is_empty()
+            {
+                dirs.insert(format!("{}{plugin}", super::PLUGIN), entry.path());
+            }
+        }
+    }
+    dirs
+}
+
+/// Resolve where a store named `store_name` lives under `oslo_data_dir`.
+pub fn store_dir_for(oslo_data_dir: &Path, store_name: &str) -> Result<std::path::PathBuf, String> {
+    if store_name == super::USER {
+        return Ok(oslo_data_dir.join("secrets"));
+    }
+    if let Some(plugin) = store_name.strip_prefix(super::PLUGIN) {
+        if plugin.is_empty() || plugin.contains('/') || plugin.contains("..") {
+            return Err(format!("invalid plugin store name {store_name:?}"));
+        }
+        return Ok(oslo_data_dir
+            .join("plugins")
+            .join(format!("{plugin}.secrets")));
+    }
+    super::conf::valid_store_name(store_name)?;
+    Ok(oslo_data_dir.join("stores").join(store_name))
+}
+
+/// Snapshot all secrets across all stores as `<store>/<name> -> (Stamp, raw OSLOSEC1 bytes)`.
+pub fn sync_snapshot_all(
+    oslo_data_dir: &Path,
+) -> Result<std::collections::BTreeMap<String, (Stamp, Vec<u8>)>, String> {
+    let mut out = std::collections::BTreeMap::new();
+    for (store_name, dir) in discover_store_dirs(oslo_data_dir) {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if !entry.file_type().is_ok_and(|k| k.is_file()) {
+                continue;
+            }
+            let Ok(fname) = entry.file_name().into_string() else {
+                continue;
+            };
+            let Some(secret_name) = fname.strip_suffix(KEPT) else {
+                continue;
+            };
+            if super::name::check(secret_name).is_err() {
+                continue;
+            }
+            let path = entry.path();
+            if let Some(kept) = read_kept(&path)? {
+                let id = format!("{store_name}/{secret_name}");
+                out.insert(id, (kept.stamp, wrap(&kept)));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Apply incoming `<store>/<name>` OSLOSEC1 records across all secret stores without decrypting.
+pub fn apply_records_all(
+    oslo_data_dir: &Path,
+    incoming: &[(String, Vec<u8>)],
+    dry_run: bool,
+) -> Result<(usize, usize, usize), String> {
+    let mut added = 0usize;
+    let mut updated = 0usize;
+    let mut deleted = 0usize;
+
+    for (id, raw) in incoming {
+        let Some((store_name, secret_name)) = id.split_once('/') else {
+            continue;
+        };
+        super::name::check(secret_name)?;
+        let dir = store_dir_for(oslo_data_dir, store_name)?;
+        let kept = unwrap(raw).map_err(|e| format!("{id}: invalid OSLOSEC1 payload: {e}"))?;
+        let path = dir.join(format!("{secret_name}{KEPT}"));
+        let ours = read_kept(&path)?;
+        if settle(ours.as_ref().map(|k| &k.stamp), Some(&kept.stamp)) == Verdict::Theirs {
+            match (ours.as_ref(), kept.stamp.deleted) {
+                (None, false) => added += 1,
+                (Some(prev), true) if !prev.stamp.deleted => deleted += 1,
+                _ => updated += 1,
+            }
+            if !dry_run {
+                crate::private::directory(&dir)?;
+                let _lock = crate::private::lock_file(&dir.join(".lock"), false)?;
+                write_kept(&path, &kept)?;
+            }
+        }
+    }
+    Ok((added, updated, deleted))
+}
+
 // **Needs `crypt`, not just `secrets`.** Every test here seals and opens for real, so the shared
 // `store` helper calls `key::generate` and asks for `Crypto::Native` — both of which exist only
 // with the built-in crypto. Without this the module does not *compile* under `--features secrets`,

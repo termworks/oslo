@@ -484,6 +484,14 @@ mod admin;
 mod compact;
 mod projection;
 
+pub fn encode_history_event(event: &HistoryEvent) -> Vec<u8> {
+    encode_event(event)
+}
+
+pub fn decode_history_event(id: EventId, value: &[u8]) -> Option<HistoryEvent> {
+    decode_event(id, value)
+}
+
 pub use admin::{status_file, sync_files, verify_file};
 pub use compact::{CompactReport, DEFAULT_TOMBSTONE_MAX_AGE_SECS, compact_file};
 pub(in crate::track) use projection::{

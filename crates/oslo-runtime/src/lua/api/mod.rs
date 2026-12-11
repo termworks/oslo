@@ -79,6 +79,7 @@ mod state;
 /// `oslo.stream` — a unix socket, as a Lua handle.
 pub mod stream;
 mod suggest;
+pub mod sync;
 mod term;
 mod theme;
 pub(crate) mod timer;
@@ -121,6 +122,8 @@ pub fn install(host: &dyn Host, registry: &Registry, env: Arc<Mutex<Environment>
     sink::install(&mut oslo);
     // `@` from Lua: the same file the builtin writes, so `@name` has one place to look.
     mark::install(&mut oslo);
+    // `oslo.sync` — full-mesh peer & scope configuration.
+    sync::install(&mut oslo);
     // `oslo.predict.*`, `oslo.repair` and `oslo.last_failed` exist only in a build that has the
     // model. A config guards on them the way it guards on any other optional surface:
     //   if oslo.repair then … end
