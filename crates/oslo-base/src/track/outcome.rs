@@ -302,38 +302,6 @@ impl super::Track {
             })
             .unwrap_or_default()
     }
-
-    /// Drop outcomes for every log row older than the newest `max`.
-    ///
-    /// Called from the log's own trim, with the same bound, so the two buckets cannot drift: an
-    /// outcome whose line is gone is a row nothing can ever join to.
-    pub(super) fn trim_outcomes(&self, max: usize) -> bool {
-        let Some(first_doomed) = self.store.read(|reader| {
-            let mut kept = 0;
-            let mut first_doomed = None;
-            reader.scan(Tree::History, &Span::all(), |key, _| {
-                if kept >= max {
-                    // The history key is the id descending; an outcome key is that plus a segment,
-                    // so this is exactly the prefix everything older starts with.
-                    first_doomed = Some(key.to_vec());
-                    return Walk::Stop;
-                }
-                kept += 1;
-                Walk::On
-            });
-            Some(first_doomed)
-        }) else {
-            return false;
-        };
-        match first_doomed {
-            None => true,
-            Some(from) => {
-                self.store
-                    .delete_span_in_chunks(Tree::Outcome, &Span::from(from));
-                true
-            }
-        }
-    }
 }
 
 #[cfg(test)]

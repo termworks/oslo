@@ -103,11 +103,8 @@ pub fn load_scope(
                 return Ok(BTreeMap::new());
             }
             let track = Track::open_existing(&db, true)?;
-            let stamps = track.sync_stamps();
-            let ids: Vec<String> = stamps.iter().map(|(id, _)| id.clone()).collect();
-            let recs = track.read_sync_records(&ids);
             let mut out = BTreeMap::new();
-            for (id, stamp, raw) in recs {
+            for (id, stamp, raw) in track.all_sync_records() {
                 out.insert(id, (stamp, raw));
             }
             Ok(out)

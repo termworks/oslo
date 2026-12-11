@@ -1,4 +1,4 @@
-use super::projection::apply_event;
+use super::projection::{ApplyCache, apply_event, apply_event_cached, delete_events_bulk};
 use super::*;
 use crate::track::Track;
 
@@ -74,6 +74,22 @@ impl Track {
             .unwrap_or_default()
     }
 
+    /// Every event id, stamp, and raw encoded payload in `SyncEvent`, in one scan.
+    pub fn all_sync_records(&self) -> Vec<(String, Stamp, Vec<u8>)> {
+        let mut out = self
+            .store
+            .read(|reader| {
+                Some(reader.collect(Tree::SyncEvent, &Span::all(), |key, value| {
+                    let id = EventId(key.try_into().ok()?);
+                    let event = decode_event(id, value)?;
+                    Some((id.to_string(), event.mark(), value.to_vec()))
+                }))
+            })
+            .unwrap_or_default();
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    }
+
     pub fn history_status(&self) -> HistoryStatus {
         history_status_of(&self.store).unwrap_or_default()
     }
@@ -81,6 +97,9 @@ impl Track {
     pub fn delete_events(&self, ids: &[EventId]) -> Result<usize, String> {
         if !self.writable {
             return Err("history database is read-only".to_string());
+        }
+        if ids.len() > 64 {
+            return delete_events_bulk(&self.store, ids);
         }
         let mut deleted = 0;
         for chunk in ids.chunks(DELETE_BATCH) {
@@ -130,9 +149,7 @@ impl Track {
         let mut winners = Vec::new();
         let mut unique: BTreeMap<EventId, HistoryEvent> = BTreeMap::new();
         for event in incoming {
-            if event.revision == 0
-                || decode_event(event.id, &encode_event(event)).as_ref() != Some(event)
-            {
+            if !is_valid_event(event) {
                 return Err(format!("history event {} is invalid", event.id));
             }
             unique
@@ -140,55 +157,67 @@ impl Track {
                 .and_modify(|current| *current = current.preferred(event).clone())
                 .or_insert_with(|| event.clone());
         }
-        for event in unique.values() {
-            match self.event(event.id) {
-                None => {
-                    if event.deleted {
-                        report.deleted += 1;
-                    } else {
-                        report.added += 1;
-                    }
-                    winners.push(event.clone());
-                }
-                Some(current) => {
-                    let winner = current.preferred(event);
-                    if current.same_payload(event) {
-                        report.unchanged += 1;
-                        if winner != &current {
-                            winners.push(winner.clone());
-                        }
-                    } else if winner == &current {
-                        report.unchanged += 1;
-                    } else {
-                        if winner.deleted && !current.deleted {
+        self.store.read_checked(|reader| {
+            for event in unique.values() {
+                let current = reader
+                    .get(Tree::SyncEvent, &event_key(event.id))
+                    .and_then(|raw| decode_event(event.id, &raw));
+                match current {
+                    None => {
+                        if event.deleted {
                             report.deleted += 1;
                         } else {
-                            report.updated += 1;
+                            report.added += 1;
                         }
-                        winners.push(winner.clone());
+                        winners.push(event.clone());
+                    }
+                    Some(current) => {
+                        let winner = current.preferred(event);
+                        if current.same_payload(event) {
+                            report.unchanged += 1;
+                            if winner != &current {
+                                winners.push(winner.clone());
+                            }
+                        } else if winner == &current {
+                            report.unchanged += 1;
+                        } else {
+                            if winner.deleted && !current.deleted {
+                                report.deleted += 1;
+                            } else {
+                                report.updated += 1;
+                            }
+                            winners.push(winner.clone());
+                        }
                     }
                 }
             }
-        }
-        if dry_run {
+            Ok(())
+        })?;
+        if dry_run || winners.is_empty() {
             return Ok(report);
         }
         if !self.writable {
             return Err("history database is read-only".to_string());
         }
-        for chunk in winners.chunks(BATCH) {
-            report.applied += self.store.write_checked(|writer| {
-                let mut applied = 0;
-                for event in chunk {
-                    put_event(writer, event)
-                        .ok_or_else(|| format!("cannot write history event {}", event.id))?;
-                    applied += usize::from(
-                        apply_event(writer, event)
-                            .ok_or_else(|| format!("cannot project history event {}", event.id))?,
-                    );
-                }
-                Ok(applied)
-            })?;
+        let mut cache = self.store.read_checked(|r| Ok(ApplyCache::load(r)))?;
+        let (deleted_winners, live_winners): (Vec<_>, Vec<_>) =
+            winners.into_iter().partition(|event| event.deleted);
+        for (group, step) in [(live_winners, BATCH), (deleted_winners, DELETE_BATCH)] {
+            for chunk in group.chunks(step) {
+                cache.reset_local_id();
+                report.applied += self.store.write_checked(|writer| {
+                    let mut applied = 0;
+                    for event in chunk {
+                        put_event(writer, event)
+                            .ok_or_else(|| format!("cannot write history event {}", event.id))?;
+                        applied +=
+                            usize::from(apply_event_cached(writer, event, &mut cache).ok_or_else(
+                                || format!("cannot project history event {}", event.id),
+                            )?);
+                    }
+                    Ok(applied)
+                })?;
+            }
         }
         Ok(report)
     }
@@ -218,32 +247,47 @@ pub fn status_file(path: &Path) -> Result<HistoryStatus, String> {
     history_status_of(&store)
 }
 
+fn is_valid_event(event: &HistoryEvent) -> bool {
+    event.revision != 0
+        && event
+            .completion
+            .as_ref()
+            .and_then(|done| done.root.as_deref())
+            != Some("")
+}
+
 fn history_status_of(store: &Store) -> Result<HistoryStatus, String> {
     let stats = store.stats()?;
     store.read_checked(|reader| {
-        let events = reader.count(Tree::SyncEvent, &Span::all());
-        let tombstones = reader.collect(Tree::SyncEvent, &Span::all(), |key, value| {
-            let id = EventId(key.try_into().ok()?);
-            decode_event(id, value)?.deleted.then_some(())
+        let mut events = 0usize;
+        let mut tombstones = 0usize;
+        let mut pending_projections = 0usize;
+        reader.scan(Tree::SyncEvent, &Span::all(), |key, value| {
+            events += 1;
+            if let Ok(raw_id) = key.try_into() {
+                let id = EventId(raw_id);
+                if let Some(event) = decode_event(id, value) {
+                    if event.deleted {
+                        tombstones += 1;
+                    }
+                    let applied = reader
+                        .get(Tree::EventProjection, &event_key(id))
+                        .and_then(|bytes| decode_projection(&bytes))
+                        .is_some_and(|projection| projection.stamp() == event.stamp());
+                    if !applied {
+                        pending_projections += 1;
+                    }
+                }
+            }
+            Walk::On
         });
-        let pending_projections = reader
-            .collect(Tree::SyncEvent, &Span::all(), |key, value| {
-                let id = EventId(key.try_into().ok()?);
-                let event = decode_event(id, value)?;
-                let applied = reader
-                    .get(Tree::EventProjection, &event_key(id))
-                    .and_then(|value| decode_projection(&value))
-                    .is_some_and(|projection| projection.stamp() == event.stamp());
-                (!applied).then_some(())
-            })
-            .len();
         Ok(HistoryStatus {
             path: store.path().display().to_string(),
             schema: meta(reader, SCHEMA).unwrap_or(0),
             file_size: store.size(),
             events,
-            visible: events.saturating_sub(tombstones.len()),
-            tombstones: tombstones.len(),
+            visible: events.saturating_sub(tombstones),
+            tombstones,
             projections: reader.count(Tree::EventProjection, &Span::all()),
             pending_projections,
             page_size: stats.page_size,
@@ -430,8 +474,23 @@ pub(super) fn write_winners(
     store: &Store,
     winners: &BTreeMap<EventId, HistoryEvent>,
 ) -> Result<(), String> {
-    let all: Vec<&HistoryEvent> = winners.values().collect();
-    for chunk in all.chunks(BATCH) {
+    let pending: Vec<&HistoryEvent> = store.read_checked(|reader| {
+        let mut out = Vec::new();
+        for event in winners.values() {
+            let current = reader
+                .get(Tree::SyncEvent, &event_key(event.id))
+                .and_then(|raw| decode_event(event.id, &raw));
+            let keep = match current {
+                Some(current) => current.preferred(event) != &current,
+                None => true,
+            };
+            if keep {
+                out.push(event);
+            }
+        }
+        Ok(out)
+    })?;
+    for chunk in pending.chunks(BATCH) {
         store.write_checked(|writer| {
             for event in chunk {
                 let winner = event_of(writer, event.id)
@@ -450,26 +509,40 @@ fn apply_winners(
     store: &Store,
     winners: &BTreeMap<EventId, HistoryEvent>,
 ) -> Result<usize, String> {
-    let all: Vec<&HistoryEvent> = winners.values().collect();
-    let mut applied = 0;
-    let step = if all.iter().any(|event| event.deleted) {
-        DELETE_BATCH
-    } else {
-        BATCH
-    };
-    for chunk in all.chunks(step) {
-        applied += store.write_checked(|writer| {
-            let mut changed = 0;
-            for event in chunk {
-                let event = event_of(writer, event.id)
-                    .ok_or_else(|| format!("history event {} disappeared", event.id))?;
-                changed += usize::from(
-                    apply_event(writer, &event)
-                        .ok_or_else(|| format!("cannot project history event {}", event.id))?,
-                );
+    let (mut live, mut deleted) = (Vec::new(), Vec::new());
+    let mut cache = store.read_checked(|reader| {
+        for event in winners.values() {
+            let applied = reader
+                .get(Tree::EventProjection, &event_key(event.id))
+                .and_then(|raw| decode_projection(&raw))
+                .is_some_and(|p| p.stamp() == event.stamp());
+            if !applied {
+                if event.deleted {
+                    deleted.push(event.id);
+                } else {
+                    live.push(event.id);
+                }
             }
-            Ok(changed)
-        })?;
+        }
+        Ok(ApplyCache::load(reader))
+    })?;
+    let mut applied = 0;
+    for (group, step) in [(live, BATCH), (deleted, DELETE_BATCH)] {
+        for chunk in group.chunks(step) {
+            cache.reset_local_id();
+            applied += store.write_checked(|writer| {
+                let mut changed = 0;
+                for &id in chunk {
+                    let event = event_of(writer, id)
+                        .ok_or_else(|| format!("history event {id} disappeared"))?;
+                    changed += usize::from(
+                        apply_event_cached(writer, &event, &mut cache)
+                            .ok_or_else(|| format!("cannot project history event {id}"))?,
+                    );
+                }
+                Ok(changed)
+            })?;
+        }
     }
     Ok(applied)
 }

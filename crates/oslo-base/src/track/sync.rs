@@ -12,7 +12,7 @@ use std::str::FromStr;
 const EVENT_FORMAT: u64 = 1;
 const PROJECTION_FORMAT: u64 = 1;
 const NEVER: i64 = i64::MIN;
-const BATCH: usize = 256;
+const BATCH: usize = 4_096;
 const DELETE_BATCH: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]

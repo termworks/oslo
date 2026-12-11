@@ -67,6 +67,15 @@ impl Entry {
 /// How many appends go by between trims. See [`super::Track::trim_soon`].
 const TRIM_EVERY: usize = 100;
 
+/// Maximum doomed rows for fast in-place trim before switching to single-tx rebuild.
+const SMALL_TRIM_ROWS: usize = 16;
+
+/// Maximum doomed bytes for fast in-place trim (must stay below `DELETE_BUDGET`).
+const SMALL_TRIM_BYTES: usize = 1024;
+
+/// Batch size for bulk line imports.
+const APPEND_BATCH: usize = 4_096;
+
 /// The id the first line of a fresh history gets.
 ///
 /// One rather than zero for no deep reason beyond the numbering the `history` builtin prints, which
@@ -183,29 +192,68 @@ impl super::Track {
     pub fn append_entry(&self, entry: &Entry) -> Option<u64> {
         let at = now();
         let mut row = entry.clone();
-        row.session = self.session_ordinal();
         row.seq = TYPED.fetch_add(1, Ordering::Relaxed) + 1;
+        let cached_session = SESSION.get().copied();
+        let mut allocated_session = cached_session;
         let id = self.store.write(|writer| {
+            let session = match cached_session {
+                Some(s) => s,
+                None => allocate_session_ordinal(writer).unwrap_or(0),
+            };
+            allocated_session = Some(session);
+            row.session = session;
             let id = next_id(writer);
             writer.put(Tree::History, slot(id), encode(&row, at))?;
             super::sync::append_local(writer, id, &row, at)?;
             Some(id)
         });
-        // **The predictor learns exactly what the log records, here and nowhere else.**
-        //
-        // Teaching the model from the REPL instead would mean a second place that has to know a
-        // command happened, and the two would drift the first time anything else appended. It
-        // would also have to be told the session and position, which are assigned above and which
-        // a caller could get wrong.
-        //
-        // A secret line never reaches this because it is never appended at all — the exclusion is
-        // a property of the log rather than a rule repeated here, which is the strongest form it
-        // could take.
+        if let Some(session) = allocated_session {
+            let _ = SESSION.set(session);
+        }
         #[cfg(feature = "vista")]
         if id.is_some() {
             crate::predict::record(&row, at as i64);
         }
         id
+    }
+
+    /// Append many plain lines in large transactions rather than one commit per line.
+    pub fn append_batch(&self, lines: &[String], mode: &str) -> Option<usize> {
+        if lines.is_empty() {
+            return Some(0);
+        }
+        let at = now();
+        let mut written = 0usize;
+        for chunk in lines.chunks(APPEND_BATCH) {
+            let cached_session = SESSION.get().copied();
+            let mut allocated_session = cached_session;
+            let count = self.store.write(|writer| {
+                let session = match cached_session {
+                    Some(s) => s,
+                    None => allocate_session_ordinal(writer).unwrap_or(0),
+                };
+                allocated_session = Some(session);
+                let mut id = next_id(writer);
+                for line in chunk {
+                    let row = Entry {
+                        line: line.clone(),
+                        mode: mode.to_string(),
+                        session,
+                        seq: TYPED.fetch_add(1, Ordering::Relaxed) + 1,
+                        rewritten: false,
+                    };
+                    writer.put(Tree::History, slot(id), encode(&row, at))?;
+                    super::sync::append_local(writer, id, &row, at)?;
+                    id = id.saturating_add(1);
+                }
+                Some(chunk.len())
+            })?;
+            if let Some(session) = allocated_session {
+                let _ = SESSION.set(session);
+            }
+            written += count;
+        }
+        Some(written)
     }
 
     /// Replace what the row at `history_id` says was typed, and mark it as rewritten.
@@ -247,28 +295,6 @@ impl super::Track {
                 Some(())
             })
             .is_some()
-    }
-
-    /// This shell's session ordinal, allocated from `Tree::Meta` on first use.
-    ///
-    /// Zero when the store will not answer, which `decode` already reads as "no session recorded"
-    /// rather than as membership of a session numbered zero.
-    fn session_ordinal(&self) -> u32 {
-        *SESSION.get_or_init(|| {
-            self.store
-                .write(|writer| {
-                    let key = Key::with_capacity(16).text(SESSION_COUNTER).done();
-                    let last = writer
-                        .get(Tree::Meta, &key)
-                        .and_then(|bytes| Fields::of(&bytes).int())
-                        .unwrap_or(0);
-                    let next = last.saturating_add(1);
-                    writer
-                        .put(Tree::Meta, key, Key::with_capacity(8).int(next).done())
-                        .map(|()| next as u32)
-                })
-                .unwrap_or(0)
-        })
     }
 
     /// The most recent `limit` lines, oldest first — the order a line editor wants them in.
@@ -325,73 +351,171 @@ impl super::Track {
     /// Deletion uses `Store::delete_span_in_chunks` so long histories release the writer between
     /// chunks.
     pub fn trim(&self, max: usize) -> bool {
-        let Some((first_doomed, doomed_ids)) = self.store.read(|reader| {
-            let mut kept = 0;
-            let mut first_doomed = None;
+        self.trim_inner(max, true)
+    }
+
+    /// Best-effort non-blocking trim for shell exit; skips immediately if another writer holds the DB.
+    pub fn trim_best_effort(&self, max: usize) -> bool {
+        self.trim_inner(max, false)
+    }
+
+    fn trim_inner(&self, max: usize, blocking: bool) -> bool {
+        // Fast read-only check: return immediately when already within `max`.
+        let Some(probe) = self.store.read(|reader| {
+            let mut kept = 0usize;
+            let mut cutoff: Option<Vec<u8>> = None;
+            let mut extra_rows = 0usize;
+            let mut extra_bytes = 0usize;
+            reader.scan(Tree::History, &Span::all(), |key, value| {
+                if kept < max {
+                    kept += 1;
+                    return Walk::On;
+                }
+                if cutoff.is_none() {
+                    cutoff = Some(key.to_vec());
+                }
+                extra_rows += 1;
+                extra_bytes += 32 + key.len() + value.len();
+                if extra_rows > SMALL_TRIM_ROWS || extra_bytes >= SMALL_TRIM_BYTES {
+                    Walk::Stop
+                } else {
+                    Walk::On
+                }
+            });
+            Some((cutoff, extra_rows, extra_bytes))
+        }) else {
+            return false;
+        };
+        let (Some(probe_cutoff), extra_rows, extra_bytes) = probe else {
+            return true;
+        };
+        let try_small = max > 0 && extra_rows <= SMALL_TRIM_ROWS && extra_bytes < SMALL_TRIM_BYTES;
+
+        let mut already_bounded = false;
+        let work = |writer: &super::kv::Writer<'_, '_>| {
+            if try_small && let Some(done) = try_small_trim(writer, &probe_cutoff) {
+                return Some(done);
+            }
+            let mut kept_history = Vec::with_capacity(max.min(16_384));
+            let mut cutoff: Option<Vec<u8>> = None;
             let mut doomed_ids = Vec::new();
-            reader.scan(Tree::History, &Span::all(), |key, _| {
-                if kept >= max {
-                    if first_doomed.is_none() {
-                        first_doomed = Some(key.to_vec());
+            writer.scan(Tree::History, &Span::all(), |key, value| {
+                if kept_history.len() < max {
+                    kept_history.push((key.to_vec(), value.to_vec()));
+                } else {
+                    if cutoff.is_none() {
+                        cutoff = Some(key.to_vec());
                     }
                     if let Some(id) = id_of(key) {
                         doomed_ids.push(id);
                     }
-                    return Walk::On;
                 }
-                kept += 1;
                 Walk::On
             });
-            Some((first_doomed, doomed_ids))
-        }) else {
-            return false;
-        };
-        match first_doomed {
-            // Already inside the bound, which is nearly every call: nothing is written at all.
-            None => true,
-            Some(from) => {
-                for ids in doomed_ids.chunks(256) {
-                    if self
-                        .store
-                        .write(|writer| {
-                            for id in ids {
-                                super::sync::hide_local(writer, *id)?;
-                            }
-                            Some(())
-                        })
-                        .is_none()
-                    {
-                        return false;
-                    }
-                }
-                // **Before the rows themselves**, because the span is computed from the log's own
-                // keys: once the line is gone there is nothing left to say which outcomes belonged
-                // to it, and they would sit there for ever in a store with no `VACUUM`.
-                self.trim_outcomes(max);
-                self.store
-                    .delete_span_in_chunks(Tree::History, &Span::from(from))
-                    > 0
+            let Some(cutoff) = cutoff else {
+                already_bounded = true;
+                return None;
+            };
+            for id in doomed_ids {
+                let _ = super::sync::hide_local(writer, id);
             }
+            if max == 0 {
+                writer.clear(Tree::Outcome);
+                writer.clear(Tree::History);
+            } else {
+                let kept_outcomes = writer.collect(
+                    Tree::Outcome,
+                    &Span::between(Vec::new(), cutoff),
+                    |key, value| Some((key.to_vec(), value.to_vec())),
+                );
+                writer.replace_tree(Tree::Outcome, kept_outcomes)?;
+                writer.replace_tree(Tree::History, kept_history)?;
+            }
+            Some(true)
+        };
+
+        let result = if blocking {
+            self.store.write(work)
+        } else {
+            self.store.try_write(work)
+        };
+        result.unwrap_or(already_bounded)
+    }
+
+    /// Advance the amortised trim counter; returns `true` when a trim is due.
+    pub fn should_trim(&self) -> bool {
+        if self.since_trim.fetch_add(1, Ordering::Relaxed) + 1 >= TRIM_EVERY {
+            self.since_trim.store(0, Ordering::Relaxed);
+            true
+        } else {
+            false
         }
     }
 
     /// Trim, but not more often than one line in `TRIM_EVERY`.
-    ///
-    /// The REPL used to call [`super::Track::trim`] after every single command, and under SQL `trim` was
-    /// a `DELETE ... WHERE id NOT IN (SELECT ... LIMIT N)` — a full scan of the table, per line
-    /// typed, to delete nothing at all in the overwhelming majority of cases. The scan is gone with
-    /// the SQL, but the batching stays and the reason is now the other one: a trim is a *write*,
-    /// and a write takes the file's exclusive lock, so a trim per line is a lock per line that
-    /// every other terminal's next keystroke queues behind. A hundred lines of slack against a
-    /// ten-thousand-line bound is not a bound anybody can perceive.
-    ///
-    /// The loop trims unconditionally on the way out, so a short session still ends bounded.
     pub fn trim_soon(&self, max: usize) {
-        if self.since_trim.fetch_add(1, Ordering::Relaxed) + 1 >= TRIM_EVERY {
-            self.since_trim.store(0, Ordering::Relaxed);
+        if self.should_trim() {
             self.trim(max);
         }
     }
+}
+
+fn allocate_session_ordinal(writer: &super::kv::Writer<'_, '_>) -> Option<u32> {
+    let key = Key::with_capacity(16).text(SESSION_COUNTER).done();
+    let last = writer
+        .get(Tree::Meta, &key)
+        .and_then(|bytes| Fields::of(&bytes).int())
+        .unwrap_or(0);
+    let next = last.saturating_add(1);
+    writer
+        .put(Tree::Meta, key, Key::with_capacity(8).int(next).done())
+        .map(|()| next as u32)
+}
+
+/// Fast in-place trim when only a handful of rows sit past `cutoff`.
+fn try_small_trim(writer: &super::kv::Writer<'_, '_>, cutoff: &[u8]) -> Option<bool> {
+    let span = Span::from(cutoff.to_vec());
+    let mut doomed_keys = Vec::new();
+    let mut bytes = 0usize;
+    let mut too_big = false;
+    writer.scan(Tree::History, &span, |key, value| {
+        bytes += 32 + key.len() + value.len();
+        if doomed_keys.len() >= SMALL_TRIM_ROWS || bytes >= SMALL_TRIM_BYTES {
+            too_big = true;
+            return Walk::Stop;
+        }
+        doomed_keys.push(key.to_vec());
+        Walk::On
+    });
+    if too_big || doomed_keys.is_empty() {
+        return None;
+    }
+    let mut outcome_keys = Vec::new();
+    let mut outcome_bytes = 0usize;
+    writer.scan(Tree::Outcome, &span, |key, value| {
+        outcome_bytes += 32 + key.len() + value.len();
+        if outcome_bytes >= SMALL_TRIM_BYTES {
+            too_big = true;
+            return Walk::Stop;
+        }
+        outcome_keys.push(key.to_vec());
+        Walk::On
+    });
+    if too_big {
+        return None;
+    }
+    for key in &doomed_keys {
+        if let Some(id) = id_of(key) {
+            let _ = super::sync::hide_local(writer, id);
+        }
+    }
+    for key in &outcome_keys {
+        writer.delete(Tree::Outcome, key);
+    }
+    for key in &doomed_keys {
+        writer.delete(Tree::History, key);
+    }
+    Some(true)
 }
 
 /// The id the next line gets: one above the newest there is.

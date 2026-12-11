@@ -61,6 +61,7 @@
 use super::db::{LAST_PRUNE, Track, now, put_dir, read_dir, set_meta};
 use super::kv::{Reader, Span, Tree, Walk};
 use super::row::{DirRow, RunRow, field, key, span};
+use std::collections::HashSet;
 use std::path::Path;
 
 /// How old a `runs = 1` row is allowed to get.
@@ -100,17 +101,10 @@ pub struct PrunePreview {
 impl Track {
     pub fn sweep_preview(&self) -> PrunePreview {
         let at = now();
-        let mut runs = self
+        let runs = self
             .store
-            .read(|reader| Some(stale_runs(reader, at - RUN_MAX_AGE)))
+            .read(|reader| Some(doomed_runs(reader, at - RUN_MAX_AGE)))
             .unwrap_or_default();
-        runs.extend(
-            self.store
-                .read(|reader| Some(over_the_cap(reader)))
-                .unwrap_or_default(),
-        );
-        runs.sort();
-        runs.dedup();
         let directories: Vec<DirRow> = self
             .store
             .read(|reader| {
@@ -138,31 +132,16 @@ impl Track {
         }
     }
 
-    /// Run the sweep now, whatever the stamp says.
-    ///
-    /// Answers how many `run` rows it removed, which is only of interest to a test — nothing in the
-    /// shell branches on it.
-    ///
-    /// The order matters and is the SQL's: the age rule first, then the cap, so that the cap is
-    /// measured against what is left rather than against rows that were about to go anyway. Each
-    /// phase reads under one lock and writes under others, and holds none of them across the
-    /// `stat`s.
     pub fn sweep(&self) -> u64 {
         if !self.writable {
             return 0;
         }
         let at = now();
-        let stale = self
+        let doomed = self
             .store
-            .read(|reader| Some(stale_runs(reader, at - RUN_MAX_AGE)))
+            .read(|reader| Some(doomed_runs(reader, at - RUN_MAX_AGE)))
             .unwrap_or_default();
-        let mut removed = self.drop_runs(&stale);
-
-        let over = self
-            .store
-            .read(|reader| Some(over_the_cap(reader)))
-            .unwrap_or_default();
-        removed += self.drop_runs(&over);
+        let removed = self.drop_runs(&doomed);
 
         self.forget_vanished(at);
         self.store.write(|writer| set_meta(writer, LAST_PRUNE, at));
@@ -185,14 +164,25 @@ impl Track {
         now().saturating_sub(last) >= SWEEP_EVERY
     }
 
-    /// Delete run rows and the `run_argv` entries that name them.
-    ///
-    /// Two passes rather than one, and the index goes first. The order is what makes an interrupted
-    /// delete harmless: an index missing an entry for a row that still exists costs one line its
-    /// place in the widened suggestion until the next sweep, where an index entry left pointing at
-    /// a row that is gone is bytes nothing will ever collect. The first is recoverable and the
-    /// second is not, so the recoverable state is the one a crash is allowed to leave behind.
     fn drop_runs(&self, doomed: &[Vec<u8>]) -> u64 {
+        if doomed.is_empty() {
+            return 0;
+        }
+        if doomed.len() > 64 {
+            let doomed_set: HashSet<&[u8]> = doomed.iter().map(Vec::as_slice).collect();
+            let twins: HashSet<Vec<u8>> = doomed
+                .iter()
+                .filter_map(|run| key::twin_of_run(run))
+                .collect();
+            return self
+                .store
+                .write(|writer| {
+                    writer.retain_tree(Tree::RunByArgv, |k, _| !twins.contains(k))?;
+                    let gone = writer.retain_tree(Tree::Run, |k, _| !doomed_set.contains(k))?;
+                    (gone > 0).then_some(gone as u64)
+                })
+                .unwrap_or(0);
+        }
         let twins: Vec<Vec<u8>> = doomed
             .iter()
             .filter_map(|run| key::twin_of_run(run))
@@ -201,14 +191,8 @@ impl Track {
         self.store.delete_keys_in_chunks(Tree::Run, doomed) as u64
     }
 
-    /// `stat()` every directory, note the ones that are gone, forget the ones that have been gone
-    /// long enough.
-    ///
-    /// Two phases and two rules on purpose. Noting is idempotent, and a directory that came back
-    /// and was walked into has had its mark cleared by the arrival — so a disk that is late to
-    /// mount costs the store nothing at all.
     fn forget_vanished(&self, at: i64) {
-        let known: Vec<(u64, String)> = self
+        let known: Vec<(u64, String, Option<i64>)> = self
             .store
             .read(|reader| {
                 Some(reader.collect(Tree::Dir, &Span::all(), |key, value| {
@@ -216,19 +200,21 @@ impl Track {
                     if row.remote {
                         return None;
                     }
-                    Some((field::leading_id(key)?, row.path))
+                    Some((field::leading_id(key)?, row.path, row.missing_since))
                 }))
             })
             .unwrap_or_default();
 
-        // The transaction is over. See the module note: a `stat` that blocks must not block a
-        // prompt in another terminal, and here it cannot, because nothing is holding the file.
-        let gone: Vec<u64> = known
-            .into_iter()
-            .filter(|(_, path)| !Path::new(path).is_dir())
-            .map(|(id, _)| id)
-            .collect();
-        for chunk in gone.chunks(CHUNK) {
+        let mut newly_missing = Vec::new();
+        let mut doomed = Vec::new();
+        for (id, path, missing_since) in known {
+            if missing_since.is_some_and(|since| since < at - GONE_MAX_AGE) {
+                doomed.push(id);
+            } else if missing_since.is_none() && !Path::new(&path).is_dir() {
+                newly_missing.push(id);
+            }
+        }
+        for chunk in newly_missing.chunks(CHUNK) {
             self.store.write(|writer| {
                 for id in chunk {
                     note_missing(writer, *id, at);
@@ -236,20 +222,43 @@ impl Track {
                 Some(())
             });
         }
-
-        let doomed: Vec<u64> = self
-            .store
-            .read(|reader| {
-                Some(reader.collect(Tree::Dir, &Span::all(), |key, value| {
-                    let row = DirRow::decode(value)?;
-                    (!row.remote && row.missing_since? < at - GONE_MAX_AGE)
-                        .then(|| field::leading_id(key))?
-                }))
-            })
-            .unwrap_or_default();
-        for id in doomed {
-            self.forget_directory(id);
+        if doomed.len() == 1 {
+            self.forget_directory(doomed[0]);
+        } else if doomed.len() > 1 {
+            self.forget_directories(&doomed);
         }
+    }
+
+    fn forget_directories(&self, ids: &[u64]) {
+        let doomed_ids: HashSet<u64> = ids.iter().copied().collect();
+        let _ = self.store.write(|writer| {
+            let mut twins = HashSet::new();
+            writer.scan(Tree::Run, &Span::all(), |key, _| {
+                if field::leading_id(key).is_some_and(|id| doomed_ids.contains(&id))
+                    && let Some(twin) = key::twin_of_run(key)
+                {
+                    twins.insert(twin);
+                }
+                Walk::On
+            });
+            if !twins.is_empty() {
+                writer.retain_tree(Tree::RunByArgv, |k, _| !twins.contains(k))?;
+                writer.retain_tree(Tree::Run, |k, _| {
+                    field::leading_id(k).is_none_or(|id| !doomed_ids.contains(&id))
+                })?;
+            }
+            for &id in ids {
+                if let Some(row) = read_dir(writer, id) {
+                    writer.delete(Tree::DirByPath, &key::by_path(&row.path));
+                    writer.delete(Tree::DirByBase, &key::by_base(&row.base, id));
+                    if let Some(root) = &row.root {
+                        writer.delete(Tree::DirByRoot, &key::by_root(root, id));
+                    }
+                }
+                writer.delete(Tree::Dir, &key::dir(id));
+            }
+            Some(())
+        });
     }
 
     /// Contract item 4: a directory, everything that was ever run in it, and every index entry
@@ -310,72 +319,45 @@ pub fn sweep_soon(track: &'static Track) {
     if !track.sweep_is_due() {
         return;
     }
-    std::thread::spawn(move || {
-        track.sweep();
-    });
+    let _ = std::thread::Builder::new()
+        .name("oslo-prune".to_string())
+        .spawn(move || {
+            track.sweep();
+        });
 }
 
-/// Lines run once and never again, long enough ago to be certain.
-///
-/// One scan of the whole bucket, allocating only for the rows it is going to delete. SQL had a
-/// partial index for this (`run_age ... WHERE runs = 1`); a key-value store has no partial indexes,
-/// and an index maintained on every command to save one scan a day would be the wrong trade — it
-/// would also be more bytes in a file whose size is the thing this module exists to hold down.
-fn stale_runs(reader: &Reader<'_, '_>, cutoff: i64) -> Vec<Vec<u8>> {
-    reader.collect(Tree::Run, &Span::all(), |key, value| {
-        let row = RunRow::decode(value)?;
-        (row.runs == 1 && row.last_at < cutoff).then(|| key.to_vec())
-    })
-}
-
-/// Everything in one directory beyond the cap: fewest runs first, then oldest.
-///
-/// The SQL was a correlated subquery — `DELETE FROM run WHERE id IN (SELECT id ... ORDER BY runs
-/// ASC, last_at ASC LIMIT MAX(0, COUNT(*) - 500))` — and it has to mean the same thing here. It
-/// does: the same two keys, ascending, and the same count. The order that keeps the habits and
-/// drops the accidents.
-///
-/// Two passes rather than one. The first counts, and a `run` key begins with its directory, so a
-/// range walks one directory's rows before it reaches the next and the count is a counter rather
-/// than a map. The second visits only the directories actually over the cap, which is what SQL's
-/// `HAVING COUNT(*) > ?` bought and is nothing at all for the overwhelming majority of stores.
-fn over_the_cap(reader: &Reader<'_, '_>) -> Vec<Vec<u8>> {
-    let mut over = Vec::new();
+/// Collect both stale one-off runs and per-directory cap excess in one pass over `Tree::Run`.
+fn doomed_runs(reader: &Reader<'_, '_>, cutoff: i64) -> Vec<Vec<u8>> {
+    let mut doomed = Vec::new();
     let mut current: Option<u64> = None;
-    let mut rows = 0usize;
-    reader.scan(Tree::Run, &Span::all(), |key, _| {
+    let mut group: Vec<(i64, i64, Vec<u8>)> = Vec::new();
+
+    let flush = |group: &mut Vec<(i64, i64, Vec<u8>)>, doomed: &mut Vec<Vec<u8>>| {
+        if let Some(excess) = group.len().checked_sub(RUNS_PER_DIR)
+            && excess > 0
+        {
+            group.sort_unstable_by_key(|a| (a.0, a.1));
+            doomed.extend(group.drain(..excess).map(|(_, _, key)| key));
+        }
+        group.clear();
+    };
+
+    reader.scan(Tree::Run, &Span::all(), |key, value| {
         let dir = field::leading_id(key);
         if dir != current {
-            if rows > RUNS_PER_DIR
-                && let Some(id) = current
-            {
-                over.push(id);
-            }
+            flush(&mut group, &mut doomed);
             current = dir;
-            rows = 0;
         }
-        rows += 1;
+        if let Some((runs, _, last_at, _)) = RunRow::decode_counts(value) {
+            if runs == 1 && last_at < cutoff {
+                doomed.push(key.to_vec());
+            } else {
+                group.push((runs, last_at, key.to_vec()));
+            }
+        }
         Walk::On
     });
-    if rows > RUNS_PER_DIR
-        && let Some(id) = current
-    {
-        over.push(id);
-    }
-
-    let mut doomed = Vec::new();
-    for id in over {
-        let mut group: Vec<(i64, i64, Vec<u8>)> =
-            reader.collect(Tree::Run, &span::runs_of(id), |key, value| {
-                let row = RunRow::decode(value)?;
-                Some((row.runs, row.last_at, key.to_vec()))
-            });
-        let Some(excess) = group.len().checked_sub(RUNS_PER_DIR) else {
-            continue;
-        };
-        group.sort_by_key(|a| (a.0, a.1));
-        doomed.extend(group.drain(..excess).map(|(_, _, key)| key));
-    }
+    flush(&mut group, &mut doomed);
     doomed
 }
 

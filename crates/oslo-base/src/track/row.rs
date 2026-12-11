@@ -277,6 +277,28 @@ impl RunRow {
             max_ms,
         })
     }
+
+    /// Read `(runs, fails, last_at, last_status)` without allocating strings.
+    pub fn decode_counts(bytes: &[u8]) -> Option<(i64, i64, i64, Option<i64>)> {
+        let mut fields = Fields::of(bytes);
+        let runs = fields.signed()?;
+        let fails = fields.signed()?;
+        let last_at = fields.signed()?;
+        let last_status = optional(fields.signed()?);
+        Some((runs, fails, last_at, last_status))
+    }
+
+    /// Read `(session, host)` skipping fixed fields and `head` without allocating `head`.
+    pub fn decode_session_host(bytes: &[u8]) -> Option<(String, String)> {
+        let mut fields = Fields::of(bytes);
+        for _ in 0..6 {
+            fields.int()?;
+        }
+        let _ = fields.blob()?;
+        let session = fields.text()?.into_owned();
+        let host = fields.text()?.into_owned();
+        Some((session, host))
+    }
 }
 
 /// A stored integer read back as the nullable column it stands for.

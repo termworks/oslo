@@ -157,79 +157,113 @@ impl Track {
     /// the most recent ones and that is not known until the scan is done. A store with a hundred
     /// thousand runs still folds to far fewer distinct lines.
     pub fn commands(&self, limit: usize) -> Vec<Command> {
-        let mut folded: HashMap<(String, String), Command> = HashMap::new();
-        // Directory ids resolve to paths, and the same id recurs across most rows — a monorepo's
-        // runs are nearly all one directory — so the lookup is cached rather than repeated.
+        let mut sh: HashMap<String, Command> = HashMap::new();
+        let mut lua: HashMap<String, Command> = HashMap::new();
+        let mut other: HashMap<(String, String), Command> = HashMap::new();
         let mut paths: HashMap<u64, (String, Option<String>)> = HashMap::new();
 
         self.store.read(|reader| {
             reader.scan(Tree::Run, &Span::all(), |key, value| {
-                let Some(row) = RunRow::decode(value) else {
+                let Some((runs, fails, last_at, last_status)) = RunRow::decode_counts(value) else {
                     return Walk::On;
                 };
                 let (Some(argv), Some(dir_id)) = (field::argv_of_run(key), field::leading_id(key))
                 else {
                     return Walk::On;
                 };
-                let Some(mode) = field::mode_of_run(key) else {
-                    return Walk::On;
-                };
-                // The mode is stored as bytes because a key field is bytes; it is always `sh` or
-                // `lua`, so anything that is not valid text is a row from a future schema and is
-                // skipped rather than guessed at.
-                let Ok(mode) = std::str::from_utf8(&mode) else {
-                    return Walk::On;
-                };
-                let mode = mode.to_string();
-                let argv = argv.to_string();
                 if argv.is_empty() {
                     return Walk::On;
                 }
+                let Some(mode_bytes) = field::mode_of_run(key) else {
+                    return Walk::On;
+                };
+                let Ok(mode) = std::str::from_utf8(&mode_bytes) else {
+                    return Walk::On;
+                };
+                let worked = last_status == Some(0) || runs > fails;
 
+                let existing = match mode {
+                    "sh" => sh.get_mut(argv.as_ref()),
+                    "lua" => lua.get_mut(argv.as_ref()),
+                    _ => None,
+                };
+                if let Some(command) = existing {
+                    command.runs += runs;
+                    command.places += 1;
+                    if last_at > command.last_at {
+                        let (path, root) = paths.entry(dir_id).or_insert_with(|| {
+                            read_dir(reader, dir_id)
+                                .map(|dir| (dir.path, dir.root))
+                                .unwrap_or_default()
+                        });
+                        if let Some((session, host)) = RunRow::decode_session_host(value) {
+                            command.last_at = last_at;
+                            command.dir = path.clone();
+                            command.root = root.clone();
+                            command.session = session;
+                            command.host = host;
+                            command.worked = worked;
+                        }
+                    }
+                    return Walk::On;
+                }
+
+                let Some((session, host)) = RunRow::decode_session_host(value) else {
+                    return Walk::On;
+                };
                 let (path, root) = paths.entry(dir_id).or_insert_with(|| {
                     read_dir(reader, dir_id)
                         .map(|dir| (dir.path, dir.root))
                         .unwrap_or_default()
                 });
-
-                folded
-                    .entry((argv.clone(), mode.clone()))
-                    .and_modify(|command| {
-                        command.runs += row.runs;
-                        command.places += 1;
-                        // The newest run owns the directory and the status: it is the one the
-                        // person is most likely to mean.
-                        if row.last_at > command.last_at {
-                            command.last_at = row.last_at;
-                            command.dir = path.clone();
-                            command.root = root.clone();
-                            command.session = row.session.clone();
-                            command.host = row.host.clone();
-                            command.worked = row.worked();
-                        }
-                    })
-                    .or_insert_with(|| Command {
-                        line: argv,
-                        mode: mode.clone(),
-                        runs: row.runs,
-                        last_at: row.last_at,
-                        dir: path.clone(),
-                        root: root.clone(),
-                        session: row.session.clone(),
-                        host: row.host.clone(),
-                        places: 1,
-                        worked: row.worked(),
-                    });
+                let argv = argv.into_owned();
+                let entry = Command {
+                    line: argv.clone(),
+                    mode: mode.to_string(),
+                    runs,
+                    last_at,
+                    dir: path.clone(),
+                    root: root.clone(),
+                    session,
+                    host,
+                    places: 1,
+                    worked,
+                };
+                match mode {
+                    "sh" => {
+                        sh.insert(argv, entry);
+                    }
+                    "lua" => {
+                        lua.insert(argv, entry);
+                    }
+                    _ => {
+                        other
+                            .entry((argv, mode.to_string()))
+                            .and_modify(|command| {
+                                command.runs += entry.runs;
+                                command.places += 1;
+                                if entry.last_at > command.last_at {
+                                    command.last_at = entry.last_at;
+                                    command.dir = entry.dir.clone();
+                                    command.root = entry.root.clone();
+                                    command.session = entry.session.clone();
+                                    command.host = entry.host.clone();
+                                    command.worked = entry.worked;
+                                }
+                            })
+                            .or_insert(entry);
+                    }
+                }
                 Walk::On
             });
             Some(())
         });
 
-        let mut all: Vec<Command> = folded.into_values().collect();
-        // Newest first, so a finder opened with an empty query shows what you just did. Ties break
-        // on the run count and then on the text, so the order is total and the list does not
-        // reshuffle between two openings of the same store.
-        all.sort_by(|a, b| {
+        let mut all: Vec<Command> = Vec::with_capacity(sh.len() + lua.len() + other.len());
+        all.extend(sh.into_values());
+        all.extend(lua.into_values());
+        all.extend(other.into_values());
+        all.sort_unstable_by(|a, b| {
             b.last_at
                 .cmp(&a.last_at)
                 .then(b.runs.cmp(&a.runs))

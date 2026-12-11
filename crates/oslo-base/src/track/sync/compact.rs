@@ -128,29 +128,26 @@ fn copy_surviving(
     dest: &Store,
     dropped_ids: &BTreeSet<EventId>,
 ) -> Result<(), String> {
-    for tree in Tree::all() {
-        let rows: Vec<(Vec<u8>, Vec<u8>)> = source.read_checked(|reader| {
-            let mut entries = Vec::new();
-            reader.scan(tree, &Span::all(), |key, value| {
-                if keep_row(tree, key, value, dropped_ids) {
-                    entries.push((key.to_vec(), value.to_vec()));
+    source.read_checked(|reader| {
+        dest.write_checked(|writer| {
+            for tree in Tree::all() {
+                let mut error: Option<String> = None;
+                reader.scan(tree, &Span::all(), |key, value| {
+                    if keep_row(tree, key, value, dropped_ids)
+                        && writer.put(tree, key.to_vec(), value.to_vec()).is_none()
+                    {
+                        error = Some("cannot write compacted history row".to_string());
+                        return Walk::Stop;
+                    }
+                    Walk::On
+                });
+                if let Some(error) = error {
+                    return Err(error);
                 }
-                Walk::On
-            });
-            Ok(entries)
-        })?;
-        for chunk in rows.chunks(BATCH) {
-            dest.write_checked(|writer| {
-                for (key, value) in chunk {
-                    writer
-                        .put(tree, key.clone(), value.clone())
-                        .ok_or_else(|| "cannot write compacted history row".to_string())?;
-                }
-                Ok(())
-            })?;
-        }
-    }
-    Ok(())
+            }
+            Ok(())
+        })
+    })
 }
 
 fn keep_row(tree: Tree, key: &[u8], value: &[u8], dropped_ids: &BTreeSet<EventId>) -> bool {
