@@ -104,6 +104,8 @@ pub mod at {
     pub const PRE_EXIT: usize = 31;
     /// Asked right before SSH starts forwarding secrets; returns a table of dynamic secrets for that host.
     pub const SSH_SECRETS: usize = 32;
+    /// Fired after a mesh sync peer finishes (observer only).
+    pub const ON_SYNC: usize = 33;
 }
 
 /// The four ways a hook is reached, supplied by whoever can actually run one.

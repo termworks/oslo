@@ -43,6 +43,10 @@ pub const TOOLS: &[Tool] = &[
         about: "profiles, the key that pairs two machines, and the sync",
     },
     Tool {
+        name: "sync",
+        about: "two-way full-mesh sync across machines",
+    },
+    Tool {
         name: "history",
         about: "search, export and prune the command history",
     },
@@ -194,6 +198,9 @@ pub fn run(tool: &'static Tool, args: &[String]) -> i32 {
     }
     if tool.name == "profile" {
         return crate::cli::profile::run(args);
+    }
+    if tool.name == "sync" {
+        return crate::cli::sync::run(args);
     }
     #[cfg(feature = "plugin")]
     if tool.name == "plugin" {

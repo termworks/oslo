@@ -107,9 +107,9 @@ impl Tracker {
             });
         }
 
-        // Behind the boundary in the same queue, so they still see the directory it resolved and
-        // still land after the log row they rewrite.
-        if let Some(id) = done.logged_as {
+        if let Some(id) = done.logged_as
+            && !matches!(decided, Recording::AsTyped)
+        {
             let (decided, text) = (decided.clone(), done.text.to_string());
             track::writer::defer(move || settle_log_row(id, &decided, &text));
         }

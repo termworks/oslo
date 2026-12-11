@@ -1,5 +1,6 @@
 use super::*;
 use crate::track::{log, outcome, redact};
+use std::collections::{HashMap, HashSet};
 
 pub(in crate::track) fn append_local(
     writer: &Writer<'_, '_>,
@@ -200,6 +201,58 @@ fn remove_contribution(writer: &Writer<'_, '_>, contribution: &Contribution) -> 
     writer.put(Tree::Run, primary, row.encode())
 }
 
+/// Per-transaction cache eliminating repeated `Tree::Dir` scans and `Tree::History` head seeks.
+pub(super) struct ApplyCache {
+    imported_dirs: HashMap<(String, String), u64>,
+    next_local_id: Option<u64>,
+}
+
+impl ApplyCache {
+    pub(super) fn load(reader: &super::super::kv::Reader<'_, '_>) -> Self {
+        let mut imported_dirs = HashMap::new();
+        reader.scan(Tree::Dir, &Span::all(), |key, value| {
+            if let Some(id) = Fields::of(key).int()
+                && let Some(row) = DirRow::decode(value)
+                && row.remote
+            {
+                imported_dirs.insert((row.host, row.path), id);
+            }
+            Walk::On
+        });
+        Self {
+            imported_dirs,
+            next_local_id: None,
+        }
+    }
+
+    pub(super) fn reset_local_id(&mut self) {
+        self.next_local_id = None;
+    }
+
+    fn alloc_local_id(&mut self, writer: &Writer<'_, '_>) -> u64 {
+        let id = match self.next_local_id {
+            Some(next) => next,
+            None => log::next_id(writer),
+        };
+        self.next_local_id = Some(id.saturating_add(1));
+        id
+    }
+
+    fn imported_dir(&mut self, writer: &Writer<'_, '_>, event: &HistoryEvent) -> Option<u64> {
+        let done = event.completion.as_ref()?;
+        let lookup = (event.host.clone(), done.cwd.clone());
+        if let Some(&id) = self.imported_dirs.get(&lookup) {
+            return Some(id);
+        }
+        let id = insert_imported_dir(
+            writer,
+            &DirRow::imported(&done.cwd, done.root.as_deref(), &event.host),
+        )?;
+        self.imported_dirs.insert(lookup, id);
+        Some(id)
+    }
+}
+
 fn imported_dir(writer: &Writer<'_, '_>, event: &HistoryEvent) -> Option<u64> {
     let done = event.completion.as_ref()?;
     if let Some(found) = writer.find(Tree::Dir, &Span::all(), |key, value| {
@@ -217,6 +270,22 @@ fn imported_dir(writer: &Writer<'_, '_>, event: &HistoryEvent) -> Option<u64> {
 }
 
 pub(in crate::track) fn apply_event(writer: &Writer<'_, '_>, event: &HistoryEvent) -> Option<bool> {
+    apply_event_inner(writer, event, None)
+}
+
+pub(super) fn apply_event_cached(
+    writer: &Writer<'_, '_>,
+    event: &HistoryEvent,
+    cache: &mut ApplyCache,
+) -> Option<bool> {
+    apply_event_inner(writer, event, Some(cache))
+}
+
+fn apply_event_inner(
+    writer: &Writer<'_, '_>,
+    event: &HistoryEvent,
+    mut cache: Option<&mut ApplyCache>,
+) -> Option<bool> {
     let mut projection = projection_of(writer, event.id).unwrap_or(Projection {
         local_id: 0,
         revision: 0,
@@ -238,8 +307,12 @@ pub(in crate::track) fn apply_event(writer: &Writer<'_, '_>, event: &HistoryEven
         }
         projection.hidden = true;
     } else {
-        if projection.local_id == 0 {
-            projection.local_id = log::next_id(writer);
+        let is_new = projection.local_id == 0;
+        if is_new {
+            projection.local_id = match cache.as_deref_mut() {
+                Some(cache) => cache.alloc_local_id(writer),
+                None => log::next_id(writer),
+            };
             writer.put(
                 Tree::HistoryEvent,
                 local_key(projection.local_id),
@@ -259,10 +332,15 @@ pub(in crate::track) fn apply_event(writer: &Writer<'_, '_>, event: &HistoryEven
                 log::slot(projection.local_id),
                 log::encode(&entry, event.recorded_at),
             )?;
-            writer.delete_span(Tree::Outcome, &outcome::span_of(projection.local_id));
+            if !is_new {
+                writer.delete_span(Tree::Outcome, &outcome::span_of(projection.local_id));
+            }
         }
         if let Some(done) = &event.completion {
-            let dir_id = imported_dir(writer, event)?;
+            let dir_id = match cache {
+                Some(cache) => cache.imported_dir(writer, event)?,
+                None => imported_dir(writer, event)?,
+            };
             if !projection.hidden {
                 let line = Outcome::line(dir_id, done.status, done.duration_ms);
                 writer.put(
@@ -297,4 +375,132 @@ pub(in crate::track) fn apply_event(writer: &Writer<'_, '_>, event: &HistoryEven
     projection.tie_breaker = event.tie_breaker;
     put_projection(writer, event.id, &projection)?;
     Some(true)
+}
+
+/// Tombstone many events in large batches, then prune `History`, `Outcome`, and `Run` in one tx.
+pub(super) fn delete_events_bulk(store: &Store, ids: &[EventId]) -> Result<usize, String> {
+    let mut deleted = 0usize;
+    let mut doomed_locals = HashSet::new();
+    let mut contributions = Vec::new();
+    let now_ts = super::super::db::now().max(0) as u64;
+
+    for chunk in ids.chunks(BATCH) {
+        deleted += store.write_checked(|writer| {
+            let mut changed = 0usize;
+            for id in chunk {
+                let Some(mut event) = event_of(writer, *id) else {
+                    continue;
+                };
+                if event.deleted {
+                    continue;
+                }
+                event.deleted = true;
+                event.recorded_at = now_ts;
+                event.line = String::new();
+                event.completion = None;
+                event
+                    .advance()
+                    .ok_or_else(|| "cannot create an event revision".to_string())?;
+                put_event(writer, &event)
+                    .ok_or_else(|| "cannot write a history tombstone".to_string())?;
+                let mut projection = projection_of(writer, *id).unwrap_or(Projection {
+                    local_id: 0,
+                    revision: 0,
+                    deleted: false,
+                    tie_breaker: [0; 16],
+                    hidden: false,
+                    contribution: None,
+                });
+                if projection.local_id != 0 {
+                    doomed_locals.insert(projection.local_id);
+                }
+                if let Some(previous) = projection.contribution.take() {
+                    contributions.push(previous);
+                }
+                projection.revision = event.revision;
+                projection.deleted = true;
+                projection.tie_breaker = event.tie_breaker;
+                projection.hidden = true;
+                put_projection(writer, *id, &projection)
+                    .ok_or_else(|| "cannot write a history projection".to_string())?;
+                changed += 1;
+            }
+            Ok(changed)
+        })?;
+    }
+
+    if doomed_locals.is_empty() && contributions.is_empty() {
+        return Ok(deleted);
+    }
+
+    store.write_checked(|writer| {
+        if !doomed_locals.is_empty() {
+            writer
+                .retain_tree(Tree::History, |k, _| {
+                    log::id_of_key(k).is_none_or(|id| !doomed_locals.contains(&id))
+                })
+                .ok_or_else(|| "cannot prune deleted history rows".to_string())?;
+            writer
+                .retain_tree(Tree::Outcome, |k, _| {
+                    Fields::of(k)
+                        .int()
+                        .map(|slot| u64::MAX - slot)
+                        .is_none_or(|id| !doomed_locals.contains(&id))
+                })
+                .ok_or_else(|| "cannot prune deleted outcome rows".to_string())?;
+        }
+        if !contributions.is_empty() {
+            let mut deltas: HashMap<Vec<u8>, (i64, i64, i64, Vec<u8>)> = HashMap::new();
+            for c in &contributions {
+                let primary = key::run(c.dir_id, &c.mode, &c.argv);
+                let fails = i64::from(c.status.is_some_and(|s| s != 0));
+                deltas
+                    .entry(primary)
+                    .and_modify(|e| {
+                        e.0 += 1;
+                        e.1 += fails;
+                        e.2 += c.duration_ms;
+                    })
+                    .or_insert_with(|| {
+                        (
+                            1,
+                            fails,
+                            c.duration_ms,
+                            key::by_argv(&c.mode, &c.argv, c.dir_id),
+                        )
+                    });
+            }
+            let mut dead_runs = HashSet::new();
+            let mut dead_twins = HashSet::new();
+            for (primary, (runs_dec, fails_dec, ms_dec, twin)) in deltas {
+                let Some(mut row) = writer
+                    .get(Tree::Run, &primary)
+                    .and_then(|value| RunRow::decode(&value))
+                else {
+                    continue;
+                };
+                row.runs = row.runs.saturating_sub(runs_dec);
+                row.fails = row.fails.saturating_sub(fails_dec);
+                row.total_ms = row.total_ms.saturating_sub(ms_dec);
+                if row.runs <= 0 {
+                    dead_runs.insert(primary);
+                    dead_twins.insert(twin);
+                } else {
+                    writer
+                        .put(Tree::Run, primary, row.encode())
+                        .ok_or_else(|| "cannot update run aggregate".to_string())?;
+                }
+            }
+            if !dead_runs.is_empty() {
+                writer
+                    .retain_tree(Tree::RunByArgv, |k, _| !dead_twins.contains(k))
+                    .ok_or_else(|| "cannot prune run index".to_string())?;
+                writer
+                    .retain_tree(Tree::Run, |k, _| !dead_runs.contains(k))
+                    .ok_or_else(|| "cannot prune runs".to_string())?;
+            }
+        }
+        Ok(())
+    })?;
+    Ok(deleted)
 }

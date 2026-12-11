@@ -84,6 +84,7 @@ fn compact_reclaims_space_after_clearing_many_events() {
     assert_eq!(report.visible, 0);
     assert_eq!(report.tombstones_dropped, 1000);
     assert_eq!(report.tombstones_kept, 0);
+    assert_eq!(report.free_pages_after, 0);
     assert!(
         report.size_after < report.size_before,
         "expected size shrink: before={} after={}",
@@ -135,4 +136,50 @@ fn compact_respects_tombstone_retention_and_preserves_sync_deletions() {
     let visible = right.events(&HistoryFilter::default());
     assert_eq!(visible.len(), 1);
     assert_eq!(visible[0].line, "echo keep-me");
+}
+
+#[test]
+fn large_import_trim_sweep_and_compact_keep_db_valid_and_tight() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("hist.db");
+    let track = Track::open(&path).expect("open");
+
+    let mut events = Vec::with_capacity(2_500);
+    for i in 0u32..2_500 {
+        let mut id = [0u8; 32];
+        id[..4].copy_from_slice(&i.to_be_bytes());
+        events.push(HistoryEvent {
+            id: EventId(id),
+            revision: 1,
+            deleted: false,
+            tie_breaker: [1; 16],
+            line: format!("cargo check --package pkg-{} --test t-{i}", i % 300),
+            mode: "sh".to_string(),
+            recorded_at: 1_700_000_000 + u64::from(i),
+            host: "core".to_string(),
+            session: "s1".to_string(),
+            seq: i,
+            rewritten: false,
+            completion: Some(HistoryCompletion {
+                cwd: format!("/work/repo-{}", i % 50),
+                root: Some(format!("/work/repo-{}", i % 50)),
+                status: Some(0),
+                duration_ms: 15,
+                segments: Vec::new(),
+            }),
+        });
+    }
+    let imp = track.import_events(&events, false).expect("import");
+    assert_eq!(imp.added, 2_500);
+    assert_eq!(imp.applied, 2_500);
+    assert!(track.trim(500));
+    assert_eq!(track.recent(1_000).len(), 500);
+    track.sweep();
+    drop(track);
+
+    let report = compact_file(&path, Some(u64::MAX), false).expect("compact");
+    assert_eq!(report.free_pages_after, 0);
+    let status = verify_file(&path).expect("verify");
+    assert_eq!(status.visible, 2_500);
+    assert_eq!(status.pending_projections, 0);
 }

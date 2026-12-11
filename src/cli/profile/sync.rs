@@ -14,16 +14,11 @@
 //! The merge itself is not here. Two implementations of it would be two chances to disagree about
 //! which copy of a record wins, so this parses the words and hands them to `oslo sync`.
 
-use super::help::MENU;
-
 /// **The same words and the same work as `oslo sync`**, down to `--only` and `--dry-run`.
 ///
 /// Handed over rather than re-parsed: a second parser would be a second set of flags to keep in
 /// step, and the last time these two differed the difference was invisible until data failed to
 /// arrive on another machine.
 pub fn run(args: &[String]) -> i32 {
-    if args.is_empty() {
-        return MENU.wrong("sync", "needs a USER@HOST to sync with");
-    }
     crate::cli::sync::here(args)
 }

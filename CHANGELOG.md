@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.10.1] - 2026-12-11
+
+### <!-- 4 -->⚡ Performance
+
+- Optimize store writes and exit
+
+## [0.10.0] - 2026-12-11
+
+### <!-- 0 -->⛰️  Features
+
+- Add mesh sync with signed roster
+
 ## [0.9.14] - 2026-12-10
 
 ### <!-- 1 -->🐛 Bug Fixes

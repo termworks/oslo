@@ -55,43 +55,7 @@ impl Moved {
             unchanged: report.unchanged,
         }
     }
-
-    fn quiet(&self) -> bool {
-        self.added_here == 0
-            && self.updated_here == 0
-            && self.deleted_here == 0
-            && self.added_there == 0
-            && self.updated_there == 0
-            && self.deleted_there == 0
-    }
-}
-
-/// One line per part, and a second only when something actually moved.
-///
-/// **A quiet part says so in one line.** Three parts each printing three lines of zeroes is a wall
-/// of nothing, and the second sync of the day is always that.
-pub fn say(part: Part, moved: &Moved) {
-    if moved.quiet() {
-        println!("{:<9} unchanged {}", part.word(), moved.unchanged);
-        return;
-    }
-    println!(
-        "{:<9} here +{} ~{} -{}   there +{} ~{} -{}   unchanged {}",
-        part.word(),
-        moved.added_here,
-        moved.updated_here,
-        moved.deleted_here,
-        moved.added_there,
-        moved.updated_there,
-        moved.deleted_there,
-        moved.unchanged,
-    );
 }
 
 /// The far end says nothing.
-///
-/// **Because this side already said it.** The merge here computes both directions — that is what
-/// `there +2 ~0 -0` above is — so the oslo over there repeating its half is the same line twice.
-/// Its standard output is captured by ssh in any case, and the one thing it could add, a change
-/// made over there between our two round trips, is carried by the merge and shown by the next sync.
 pub fn say_far(_part: Part, _moved: &Moved) {}

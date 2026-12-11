@@ -64,15 +64,13 @@ pub(super) fn write_down(
             Mode::Shell => oslo_base::track::log::MODE_SHELL,
         },
     );
-    // `$HISTSIZE` bounds the log as well as the editor's copy, or the file grows without limit while
-    // the shell politely forgets. Amortised, because the trim is a full scan and this used to be one
-    // per line typed. **Queued**, unlike the append: nothing waits on the bound being enforced this
-    // instant, and the scan is long enough to be felt — see `PLAN.md`.
-    oslo_base::track::writer::defer(move || {
-        if let Some(db) = oslo_base::track::store() {
-            db.trim_soon(max_size.max(1));
-        }
-    });
+    if db.should_trim() {
+        oslo_base::track::writer::defer(move || {
+            if let Some(db) = oslo_base::track::store() {
+                db.trim(max_size.max(1));
+            }
+        });
+    }
     id
 }
 

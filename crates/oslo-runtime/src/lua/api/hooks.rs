@@ -184,6 +184,10 @@ pub const HOOKS: &[Hook] = &[
         name: "on-ssh-secrets",
         answers: true,
     },
+    Hook {
+        name: "on-sync",
+        answers: false,
+    },
 ];
 
 /// The moments something on a hot path has to ask about, by index into [`HOOKS`].
@@ -313,6 +317,7 @@ mod tests {
             (at::POST_SECRET_ACCESS, "post-secret-access"),
             (at::PRE_EXIT, "pre-exit"),
             (at::SSH_SECRETS, "on-ssh-secrets"),
+            (at::ON_SYNC, "on-sync"),
         ] {
             assert_eq!(HOOKS[index].name, name, "at::* is out of step with HOOKS");
         }

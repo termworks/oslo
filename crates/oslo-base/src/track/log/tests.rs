@@ -523,3 +523,21 @@ fn dropping_a_line_removes_it_and_its_outcome() {
     );
     assert!(history.outcome_of(kept).is_empty());
 }
+
+#[test]
+fn append_batch_and_large_trim_stay_consistent() {
+    let (_dir, history) = temp_db();
+    let lines: Vec<String> = (1..=1_500).map(|i| format!("echo batch-{i}")).collect();
+    assert_eq!(history.append_batch(&lines, MODE_SHELL), Some(1_500));
+    assert_eq!(history.recent(2_000).len(), 1_500);
+
+    assert!(history.trim(200));
+    let kept = history.recent(2_000);
+    assert_eq!(kept.len(), 200);
+    assert_eq!(kept[0].line, "echo batch-1301");
+    assert_eq!(kept[199].line, "echo batch-1500");
+    history
+        .store
+        .verify()
+        .expect("store remains valid after bulk trim");
+}

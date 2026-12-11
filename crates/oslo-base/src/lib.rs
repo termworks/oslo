@@ -55,6 +55,8 @@ pub mod glob;
 pub mod hooks;
 pub mod lossless;
 pub mod macros;
+/// Full-mesh sync primitives: RBSR, CIDR allowlists, and blind relay storage.
+pub mod mesh;
 /// What this session said, kept after it has scrolled off.
 pub mod messages;
 /// The depth guard every parse passes through, and the heredoc scan that feeds alias expansion.

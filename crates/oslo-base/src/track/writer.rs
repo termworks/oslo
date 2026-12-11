@@ -121,9 +121,6 @@ pub fn settle() {
     let Some(Some(queue)) = QUEUE.get() else {
         return;
     };
-    // **Not in a forked child**, where the thread that would answer does not exist — see [`OWNER`].
-    // The queued jobs belong to the parent and it will settle them; there is nothing here to wait
-    // for, and waiting hung every subshell that reached `exec`.
     if !ours() {
         return;
     }
@@ -136,9 +133,30 @@ pub fn settle() {
     {
         return;
     }
-    // An error means the writer thread is gone and with it every job ahead of this one — there is
-    // nothing left to wait for either way.
     let _ = wait.recv();
+}
+
+/// Wait up to `timeout` for queued writes to finish; returns `true` when drained.
+pub fn settle_within(timeout: std::time::Duration) -> bool {
+    let Some(Some(queue)) = QUEUE.get() else {
+        return true;
+    };
+    if !ours() {
+        return true;
+    }
+    let (done, wait) = channel();
+    if queue
+        .send(Box::new(move || {
+            let _ = done.send(());
+        }))
+        .is_err()
+    {
+        return true;
+    }
+    !matches!(
+        wait.recv_timeout(timeout),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+    )
 }
 
 #[cfg(test)]
@@ -180,5 +198,18 @@ mod tests {
         super::settle();
 
         assert!(*after.lock().unwrap(), "the queue died with the bad job");
+    }
+
+    #[test]
+    fn settle_within_returns_false_when_writer_exceeds_timeout() {
+        super::defer(|| std::thread::sleep(std::time::Duration::from_millis(120)));
+        assert!(
+            !super::settle_within(std::time::Duration::from_millis(20)),
+            "must not block past the timeout"
+        );
+        assert!(
+            super::settle_within(std::time::Duration::from_secs(2)),
+            "drains cleanly once the work finishes"
+        );
     }
 }

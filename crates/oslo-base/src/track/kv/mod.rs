@@ -13,9 +13,11 @@ pub use key::{Fields, Key};
 pub use range::{Span, upper_bound};
 pub use tree::Tree;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use tagdata::{
     DB, Data, Error as TagdataError, MergeConflictPolicy, MergeOptions, OpenOptions, Tx,
+    WriteVerification,
 };
 
 pub(in crate::track) fn open_lock(path: &Path) -> Option<std::fs::File> {
@@ -24,6 +26,9 @@ pub(in crate::track) fn open_lock(path: &Path) -> Option<std::fs::File> {
 
 /// The approximate row bytes removed in one write transaction.
 const DELETE_BUDGET: usize = (file::PAGE_SIZE / 4) as usize;
+
+/// Row count above which bulk deletion rebuilds the bucket in one atomic transaction.
+const REBUILD_THRESHOLD: usize = 64;
 
 /// What one row costs a leaf beyond its own key and value: `size_of::<LeafElement>()`, which is a
 /// tag and three `u64`s.
@@ -96,7 +101,9 @@ impl Store {
                 info.page_size
             ));
         }
-        let mut options = OpenOptions::new().pagesize(file::PAGE_SIZE);
+        let mut options = OpenOptions::new()
+            .pagesize(file::PAGE_SIZE)
+            .write_verification(WriteVerification::Standard);
         if read_only {
             options = options.read_only();
         }
@@ -177,6 +184,15 @@ impl Store {
     pub fn write<T>(&self, work: impl FnOnce(&Writer<'_, '_>) -> Option<T>) -> Option<T> {
         crate::forksafe::guarded(|| {
             let tx = self.db.tx(true).ok()?;
+            let value = work(&Writer(Reader { tx: &tx }))?;
+            tx.commit().ok().map(|()| value)
+        })
+    }
+
+    /// Non-blocking write transaction; returns `None` immediately when another writer holds the DB.
+    pub fn try_write<T>(&self, work: impl FnOnce(&Writer<'_, '_>) -> Option<T>) -> Option<T> {
+        crate::forksafe::guarded(|| {
+            let tx = self.db.try_write_tx().ok()??;
             let value = work(&Writer(Reader { tx: &tx }))?;
             tx.commit().ok().map(|()| value)
         })
@@ -275,6 +291,32 @@ impl Store {
     ///
     /// Use this for long sweeps so other processes can acquire the writer between chunks.
     pub fn delete_span_in_chunks(&self, tree: Tree, span: &Span) -> usize {
+        let probe = self
+            .read(|reader| {
+                let mut count = 0usize;
+                reader.scan(tree, span, |_, _| {
+                    count += 1;
+                    if count > REBUILD_THRESHOLD {
+                        Walk::Stop
+                    } else {
+                        Walk::On
+                    }
+                });
+                Some(count)
+            })
+            .unwrap_or(0);
+        if probe == 0 {
+            return 0;
+        }
+        if probe > REBUILD_THRESHOLD {
+            return self
+                .write(|writer| {
+                    writer
+                        .retain_tree(tree, |key, _| !span.holds(key))
+                        .filter(|&n| n > 0)
+                })
+                .unwrap_or(0);
+        }
         let mut gone = 0;
         let mut previous: Option<Vec<u8>> = None;
         loop {
@@ -297,17 +339,10 @@ impl Store {
             if doomed.is_empty() {
                 return gone;
             }
-            // The loop is driven by the store getting smaller, so it has to notice when the store
-            // does not. A committed transaction that removed nothing would otherwise be read back,
-            // deleted again and committed again, for ever — and a shell that hangs is very much
-            // worse than a bound that is not enforced. Seeing the same first key twice is the exact
-            // statement of "no progress", and it costs one comparison a chunk.
             if previous.as_deref() == Some(doomed[0].as_slice()) {
                 return gone;
             }
             previous = Some(doomed[0].clone());
-            // A chunk that fails is a chunk that changed nothing, so stopping leaves the store
-            // exactly as consistent as finishing would have — with more rows in it.
             if self
                 .write(|writer| {
                     for key in &doomed {
@@ -323,16 +358,20 @@ impl Store {
         }
     }
 
-    /// Remove a list of keys that is not a span, under the same budget and for the same reason.
-    ///
-    /// [`Store::delete_span_in_chunks`] is the one to reach for; this is its sibling for the case a
-    /// range cannot express. A secondary index is the whole of that case: `run_argv` is keyed
-    /// `(mode, argv, dir_id)`, so the entries belonging to one directory are scattered through it
-    /// and the only way to name them is one at a time. `super::prune` derives each from the primary
-    /// key it is already deleting.
-    ///
-    /// Missing keys still count toward the chunk budget.
     pub fn delete_keys_in_chunks(&self, tree: Tree, keys: &[Vec<u8>]) -> usize {
+        if keys.is_empty() {
+            return 0;
+        }
+        if keys.len() > REBUILD_THRESHOLD {
+            let doomed: HashSet<&[u8]> = keys.iter().map(Vec::as_slice).collect();
+            return self
+                .write(|writer| {
+                    writer
+                        .retain_tree(tree, |key, _| !doomed.contains(key))
+                        .filter(|&n| n > 0)
+                })
+                .unwrap_or(0);
+        }
         let mut gone = 0;
         let mut rest = keys;
         while !rest.is_empty() {
@@ -347,8 +386,6 @@ impl Store {
                 .count();
             let (chunk, tail) = rest.split_at(take);
             rest = tail;
-            // A chunk that fails changed nothing, so stopping leaves the store exactly as
-            // consistent as finishing would have — with more rows in it.
             let Some(taken) = self
                 .write(|writer| Some(chunk.iter().filter(|key| writer.delete(tree, key)).count()))
             else {
@@ -505,6 +542,42 @@ impl Writer<'_, '_> {
     /// next `put` simply makes it again.
     pub fn clear(&self, tree: Tree) -> bool {
         self.0.tx.delete_bucket(tree.name()).is_ok()
+    }
+
+    /// Replace `tree` atomically with `rows` inside the current transaction.
+    pub fn replace_tree(&self, tree: Tree, rows: Vec<(Vec<u8>, Vec<u8>)>) -> Option<()> {
+        self.clear(tree);
+        if rows.is_empty() {
+            return Some(());
+        }
+        let bucket = self.0.tx.get_or_create_bucket(tree.name()).ok()?;
+        for (key, value) in rows {
+            bucket.put(key, value).ok()?;
+        }
+        Some(())
+    }
+
+    /// Keep only rows matching `keep` by rebuilding `tree` once; returns how many rows were removed.
+    pub fn retain_tree(
+        &self,
+        tree: Tree,
+        mut keep: impl FnMut(&[u8], &[u8]) -> bool,
+    ) -> Option<usize> {
+        let mut kept = Vec::new();
+        let mut removed = 0usize;
+        self.0.scan(tree, &Span::all(), |key, value| {
+            if keep(key, value) {
+                kept.push((key.to_vec(), value.to_vec()));
+            } else {
+                removed += 1;
+            }
+            Walk::On
+        });
+        if removed == 0 {
+            return Some(0);
+        }
+        self.replace_tree(tree, kept)?;
+        Some(removed)
     }
 }
 

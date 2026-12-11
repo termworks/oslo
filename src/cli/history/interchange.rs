@@ -129,11 +129,9 @@ pub(super) fn import_command(args: &[String]) -> Result<(), String> {
             Track::open(&path)
                 .ok_or_else(|| format!("{}: cannot create database", path.display()))?
         };
-        for line in &lines {
-            track
-                .append(line, oslo::track::log::MODE_SHELL)
-                .ok_or_else(|| "cannot import a history line".to_string())?;
-        }
+        track
+            .append_batch(&lines, oslo::track::log::MODE_SHELL)
+            .ok_or_else(|| "cannot import a history line".to_string())?;
     }
     println!("added={}", lines.len());
     Ok(())

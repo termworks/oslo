@@ -4,7 +4,7 @@ use std::fs::{File, OpenOptions as FileOpenOptions, Permissions};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-use tagdata::{DB, FormatInfo, OpenOptions};
+use tagdata::{DB, FormatInfo, OpenOptions, WriteVerification};
 
 /// The mode of the tracking database.
 pub(super) const PRIVATE: u32 = 0o600;
@@ -19,7 +19,11 @@ pub(super) fn open(path: &Path) -> Option<DB> {
     if !is_a_database(path) {
         return None;
     }
-    OpenOptions::new().pagesize(PAGE_SIZE).open(path).ok()
+    OpenOptions::new()
+        .pagesize(PAGE_SIZE)
+        .write_verification(WriteVerification::Standard)
+        .open(path)
+        .ok()
 }
 
 /// Locks database initialization.

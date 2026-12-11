@@ -196,6 +196,28 @@ pub(in crate::macros) fn absorb_with(store: &Store, path: &Path) -> Result<(), S
     save(path, &ledger)
 }
 
+/// Record the current script stamps into `path` without modifying script files on disk.
+pub(in crate::macros) fn record_with(store: &Store, path: &Path) -> Result<(), String> {
+    let prefix = format!("{}/", Kind::Script.word());
+    let mut ledger: BTreeMap<String, Line> = BTreeMap::new();
+    for full in crate::store::keys(store, &prefix) {
+        let Some(name) = full.strip_prefix(&prefix) else {
+            continue;
+        };
+        let Some(entry) = stored(store, Kind::Script, name) else {
+            continue;
+        };
+        ledger.insert(
+            name.to_string(),
+            Line {
+                stamp: entry.stamp,
+                fingerprint: fingerprint(&entry),
+            },
+        );
+    }
+    save(path, &ledger)
+}
+
 #[cfg(test)]
 #[path = "ledger/tests.rs"]
 mod tests;
