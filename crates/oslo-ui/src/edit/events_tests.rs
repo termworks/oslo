@@ -206,19 +206,19 @@ fn emits_edge_triggered_semantic_cmd_and_env_events() {
     let mut buf = Vec::new();
     tracker.flush("$ ", &session, &placed, 80, 0, &mut assist, &mut buf);
     let out = String::from_utf8(buf).unwrap();
-    assert!(out.contains("1334;event;edit;{\"action\":\"space\",\"word_len\":3}"));
-    assert!(out.contains("1334;event;cmd;{\"action\":\"unknown\",\"from_dx\":-4,\"from_dy\":0,\"len\":3,\"word\":\"gti\",\"suggestion\":\"git\"}"));
-    assert!(out.contains("1334;event;cmd;{\"action\":\"elevated\",\"active\":true"));
+    assert!(out.contains("44401;event;edit;{\"action\":\"space\",\"word_len\":3}"));
+    assert!(out.contains("44401;event;cmd;{\"action\":\"unknown\",\"from_dx\":-4,\"from_dy\":0,\"len\":3,\"word\":\"gti\",\"suggestion\":\"git\"}"));
+    assert!(out.contains("44401;event;cmd;{\"action\":\"elevated\",\"active\":true"));
     assert!(
-        out.contains("1334;event;cmd;{\"action\":\"danger\",\"active\":true,\"kind\":\"rm_rf\"")
+        out.contains("44401;event;cmd;{\"action\":\"danger\",\"active\":true,\"kind\":\"rm_rf\"")
     );
-    assert!(out.contains("1334;event;cmd;{\"action\":\"unclosed\",\"active\":true"));
-    assert!(out.contains("1334;event;cmd;{\"action\":\"secret\",\"active\":true}"));
+    assert!(out.contains("44401;event;cmd;{\"action\":\"unclosed\",\"active\":true"));
+    assert!(out.contains("44401;event;cmd;{\"action\":\"secret\",\"active\":true}"));
     assert!(out.contains(
-        "1334;event;cmd;{\"action\":\"branch_guard\",\"active\":true,\"branch\":\"main\""
+        "44401;event;cmd;{\"action\":\"branch_guard\",\"active\":true,\"branch\":\"main\""
     ));
     assert!(out.contains(
-        "1334;event;cmd;{\"action\":\"pair_match\",\"open_dx\":-9,\"open_dy\":0,\"close_dx\":-7,\"close_dy\":0,\"kind\":\"paren\"}"
+        "44401;event;cmd;{\"action\":\"pair_match\",\"open_dx\":-9,\"open_dy\":0,\"close_dx\":-7,\"close_dy\":0,\"kind\":\"paren\"}"
     ));
 
     // Repeating the same state emits no duplicate armed messages.
@@ -232,11 +232,11 @@ fn emits_edge_triggered_semantic_cmd_and_env_events() {
     let mut buf_off = Vec::new();
     tracker.flush("$ ", &session, &placed, 80, 0, &mut assist, &mut buf_off);
     let out_off = String::from_utf8(buf_off).unwrap();
-    assert!(out_off.contains("1334;event;cmd;{\"action\":\"elevated\",\"active\":false}"));
-    assert!(out_off.contains("1334;event;cmd;{\"action\":\"danger\",\"active\":false}"));
-    assert!(out_off.contains("1334;event;cmd;{\"action\":\"unclosed\",\"active\":false}"));
-    assert!(out_off.contains("1334;event;cmd;{\"action\":\"secret\",\"active\":false}"));
-    assert!(out_off.contains("1334;event;cmd;{\"action\":\"branch_guard\",\"active\":false}"));
+    assert!(out_off.contains("44401;event;cmd;{\"action\":\"elevated\",\"active\":false}"));
+    assert!(out_off.contains("44401;event;cmd;{\"action\":\"danger\",\"active\":false}"));
+    assert!(out_off.contains("44401;event;cmd;{\"action\":\"unclosed\",\"active\":false}"));
+    assert!(out_off.contains("44401;event;cmd;{\"action\":\"secret\",\"active\":false}"));
+    assert!(out_off.contains("44401;event;cmd;{\"action\":\"branch_guard\",\"active\":false}"));
 
     let env_seq = encode_env_context(&EnvContext {
         root: false,
@@ -246,5 +246,5 @@ fn emits_edge_triggered_semantic_cmd_and_env_events() {
         nix: true,
         label: "PROD SSH:srv".into(),
     });
-    assert!(env_seq.contains("1334;event;env;{\"action\":\"context\",\"root\":false,\"ssh\":true,\"ssh_host\":\"srv\",\"prod\":true,\"nix\":true,\"label\":\"PROD SSH:srv\"}"));
+    assert!(env_seq.contains("44401;event;env;{\"action\":\"context\",\"root\":false,\"ssh\":true,\"ssh_host\":\"srv\",\"prod\":true,\"nix\":true,\"label\":\"PROD SSH:srv\"}"));
 }

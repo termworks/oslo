@@ -115,7 +115,7 @@ pub struct Transcript {
     /// `oslo.transcript.style` — the colour the rule and the brackets are drawn in.
     ///
     /// **An indexed colour by default, not a theme slot.** `"1"` is palette entry 1, which a
-    /// terminal can retint without the shell being told — hexe's `OSC 1330` namespaces do exactly
+    /// terminal can retint without the shell being told — hexe's `OSC 44100` namespaces do exactly
     /// that, so the divider can be recoloured for a whole pane after the fact. A hex value or a
     /// name works too, and anything that is not a colour falls back to the theme's `prompt.aside`.
     pub style: String,

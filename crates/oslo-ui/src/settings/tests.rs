@@ -527,7 +527,7 @@ fn a_transcript_header_says_this_was_run() {
 /// The divider's colour, and why the default is an index rather than a slot.
 ///
 /// **`"1"` is palette entry 1**, which a terminal can retint without the shell being told — hexe's
-/// `OSC 1330` namespaces do exactly that. A theme slot would be resolved here and baked into the
+/// `OSC 44100` namespaces do exactly that. A theme slot would be resolved here and baked into the
 /// bytes, and no palette could reach it afterwards.
 #[test]
 fn the_divider_is_an_indexed_colour_by_default() {

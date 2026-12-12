@@ -13,9 +13,9 @@ fn a_reserved_number_is_never_used() {
     for free in [DEFAULT_OSC, 1441, 2000] {
         assert!(usable(free), "{free} is not claimed by anything");
     }
-    // hexe's palette protocol is 1330 and oslo must not sit on it, but nothing here reserves it:
+    // hexe's palette protocol is 44100 and oslo must not sit on it, but nothing here reserves it:
     // it is hexe's own number, not a terminal's, so a config on a machine without hexe may use it.
-    assert!(usable(1330));
+    assert!(usable(44100));
 }
 
 /// The default is next door to `OSC 133`, whose region a transcript sits inside.

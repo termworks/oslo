@@ -1,4 +1,4 @@
-//! Semantic `cmd`, `env`, and `edit` OSC 1334 encoding and edge-triggered state tracking.
+//! Semantic `cmd`, `env`, and `edit` OSC 44401 encoding and edge-triggered state tracking.
 
 use super::{MAX_TEXT, Pending};
 use crate::edit::layout::{self, Placed};
@@ -48,14 +48,14 @@ impl SemanticEmitted {
                 Some(m) => {
                     let (dx, dy) = delta_at(m.char_start);
                     out.push_str(&format!(
-                        "\x1b]1334;event;cmd;{{\"action\":\"elevated\",\"active\":true,\"from_dx\":{dx},\"from_dy\":{dy},\"len\":{},\"word\":\"{}\"}}\x1b\\",
+                        "\x1b]44401;event;cmd;{{\"action\":\"elevated\",\"active\":true,\"from_dx\":{dx},\"from_dy\":{dy},\"len\":{},\"word\":\"{}\"}}\x1b\\",
                         m.char_len,
                         json_escape(&m.word),
                     ));
                 }
                 None => {
                     out.push_str(
-                        "\x1b]1334;event;cmd;{\"action\":\"elevated\",\"active\":false}\x1b\\",
+                        "\x1b]44401;event;cmd;{\"action\":\"elevated\",\"active\":false}\x1b\\",
                     );
                 }
             }
@@ -67,7 +67,7 @@ impl SemanticEmitted {
                 Some(m) => {
                     let (dx, dy) = delta_at(m.char_start);
                     out.push_str(&format!(
-                        "\x1b]1334;event;cmd;{{\"action\":\"danger\",\"active\":true,\"kind\":\"{}\",\"severity\":\"{}\",\"from_dx\":{dx},\"from_dy\":{dy},\"len\":{},\"text\":\"{}\"}}\x1b\\",
+                        "\x1b]44401;event;cmd;{{\"action\":\"danger\",\"active\":true,\"kind\":\"{}\",\"severity\":\"{}\",\"from_dx\":{dx},\"from_dy\":{dy},\"len\":{},\"text\":\"{}\"}}\x1b\\",
                         m.kind,
                         m.severity,
                         m.char_len,
@@ -76,7 +76,7 @@ impl SemanticEmitted {
                 }
                 None => {
                     out.push_str(
-                        "\x1b]1334;event;cmd;{\"action\":\"danger\",\"active\":false}\x1b\\",
+                        "\x1b]44401;event;cmd;{\"action\":\"danger\",\"active\":false}\x1b\\",
                     );
                 }
             }
@@ -88,13 +88,13 @@ impl SemanticEmitted {
                 Some(m) => {
                     let (dx, dy) = delta_at(m.char_start);
                     out.push_str(&format!(
-                        "\x1b]1334;event;cmd;{{\"action\":\"unclosed\",\"active\":true,\"from_dx\":{dx},\"from_dy\":{dy},\"kind\":\"{}\"}}\x1b\\",
+                        "\x1b]44401;event;cmd;{{\"action\":\"unclosed\",\"active\":true,\"from_dx\":{dx},\"from_dy\":{dy},\"kind\":\"{}\"}}\x1b\\",
                         json_escape(m.kind),
                     ));
                 }
                 None => {
                     out.push_str(
-                        "\x1b]1334;event;cmd;{\"action\":\"unclosed\",\"active\":false}\x1b\\",
+                        "\x1b]44401;event;cmd;{\"action\":\"unclosed\",\"active\":false}\x1b\\",
                     );
                 }
             }
@@ -103,7 +103,7 @@ impl SemanticEmitted {
         if self.secret != analysis.secret {
             self.secret = analysis.secret;
             out.push_str(&format!(
-                "\x1b]1334;event;cmd;{{\"action\":\"secret\",\"active\":{}}}\x1b\\",
+                "\x1b]44401;event;cmd;{{\"action\":\"secret\",\"active\":{}}}\x1b\\",
                 analysis.secret,
             ));
         }
@@ -113,14 +113,14 @@ impl SemanticEmitted {
             match &analysis.branch_guard {
                 Some(m) => {
                     out.push_str(&format!(
-                        "\x1b]1334;event;cmd;{{\"action\":\"branch_guard\",\"active\":true,\"branch\":\"{}\",\"cmd\":\"{}\"}}\x1b\\",
+                        "\x1b]44401;event;cmd;{{\"action\":\"branch_guard\",\"active\":true,\"branch\":\"{}\",\"cmd\":\"{}\"}}\x1b\\",
                         json_escape(&m.branch),
                         json_escape(&m.cmd),
                     ));
                 }
                 None => {
                     out.push_str(
-                        "\x1b]1334;event;cmd;{\"action\":\"branch_guard\",\"active\":false}\x1b\\",
+                        "\x1b]44401;event;cmd;{\"action\":\"branch_guard\",\"active\":false}\x1b\\",
                     );
                 }
             }
@@ -132,7 +132,7 @@ impl SemanticEmitted {
                 let (odx, ody) = delta_at(m.open_char);
                 let (cdx, cdy) = delta_at(m.close_char);
                 out.push_str(&format!(
-                    "\x1b]1334;event;cmd;{{\"action\":\"pair_match\",\"open_dx\":{odx},\"open_dy\":{ody},\"close_dx\":{cdx},\"close_dy\":{cdy},\"kind\":\"{}\"}}\x1b\\",
+                    "\x1b]44401;event;cmd;{{\"action\":\"pair_match\",\"open_dx\":{odx},\"open_dy\":{ody},\"close_dx\":{cdx},\"close_dy\":{cdy},\"kind\":\"{}\"}}\x1b\\",
                     m.kind,
                 ));
             }
@@ -155,7 +155,7 @@ fn encode_word_check(check: &WordCheck, delta_at: &dyn Fn(usize) -> (i32, i32), 
                 CommandStatus::Unknown { suggestion } => {
                     let sug = suggestion.as_deref().unwrap_or("");
                     out.push_str(&format!(
-                        "\x1b]1334;event;cmd;{{\"action\":\"unknown\",\"from_dx\":{dx},\"from_dy\":{dy},\"len\":{char_len},\"word\":\"{}\",\"suggestion\":\"{}\"}}\x1b\\",
+                        "\x1b]44401;event;cmd;{{\"action\":\"unknown\",\"from_dx\":{dx},\"from_dy\":{dy},\"len\":{char_len},\"word\":\"{}\",\"suggestion\":\"{}\"}}\x1b\\",
                         json_escape(word),
                         json_escape(sug),
                     ));
@@ -163,7 +163,7 @@ fn encode_word_check(check: &WordCheck, delta_at: &dyn Fn(usize) -> (i32, i32), 
                 CommandStatus::Valid { kind, expand } => {
                     let exp = expand.as_deref().unwrap_or("");
                     out.push_str(&format!(
-                        "\x1b]1334;event;cmd;{{\"action\":\"valid\",\"from_dx\":{dx},\"from_dy\":{dy},\"len\":{char_len},\"word\":\"{}\",\"kind\":\"{kind}\",\"expand\":\"{}\"}}\x1b\\",
+                        "\x1b]44401;event;cmd;{{\"action\":\"valid\",\"from_dx\":{dx},\"from_dy\":{dy},\"len\":{char_len},\"word\":\"{}\",\"kind\":\"{kind}\",\"expand\":\"{}\"}}\x1b\\",
                         json_escape(word),
                         json_escape(exp),
                     ));
@@ -177,7 +177,7 @@ fn encode_word_check(check: &WordCheck, delta_at: &dyn Fn(usize) -> (i32, i32), 
         } => {
             let (dx, dy) = delta_at(*char_start);
             out.push_str(&format!(
-                "\x1b]1334;event;cmd;{{\"action\":\"missing_path\",\"from_dx\":{dx},\"from_dy\":{dy},\"len\":{char_len},\"path\":\"{}\"}}\x1b\\",
+                "\x1b]44401;event;cmd;{{\"action\":\"missing_path\",\"from_dx\":{dx},\"from_dy\":{dy},\"len\":{char_len},\"path\":\"{}\"}}\x1b\\",
                 json_escape(path),
             ));
         }
@@ -188,7 +188,7 @@ fn encode_word_check(check: &WordCheck, delta_at: &dyn Fn(usize) -> (i32, i32), 
         } => {
             let (dx, dy) = delta_at(*char_start);
             out.push_str(&format!(
-                "\x1b]1334;event;cmd;{{\"action\":\"clobber\",\"from_dx\":{dx},\"from_dy\":{dy},\"len\":{char_len},\"path\":\"{}\"}}\x1b\\",
+                "\x1b]44401;event;cmd;{{\"action\":\"clobber\",\"from_dx\":{dx},\"from_dy\":{dy},\"len\":{char_len},\"path\":\"{}\"}}\x1b\\",
                 json_escape(path),
             ));
         }
@@ -199,7 +199,7 @@ fn encode_word_check(check: &WordCheck, delta_at: &dyn Fn(usize) -> (i32, i32), 
         } => {
             let (dx, dy) = delta_at(*char_start);
             out.push_str(&format!(
-                "\x1b]1334;event;cmd;{{\"action\":\"glob_nomatch\",\"from_dx\":{dx},\"from_dy\":{dy},\"len\":{char_len},\"pattern\":\"{}\"}}\x1b\\",
+                "\x1b]44401;event;cmd;{{\"action\":\"glob_nomatch\",\"from_dx\":{dx},\"from_dy\":{dy},\"len\":{char_len},\"pattern\":\"{}\"}}\x1b\\",
                 json_escape(pattern),
             ));
         }
@@ -210,7 +210,7 @@ fn encode_word_check(check: &WordCheck, delta_at: &dyn Fn(usize) -> (i32, i32), 
         } => {
             let (dx, dy) = delta_at(*char_start);
             out.push_str(&format!(
-                "\x1b]1334;event;cmd;{{\"action\":\"coord\",\"from_dx\":{dx},\"from_dy\":{dy},\"len\":{char_len},\"text\":\"{}\"}}\x1b\\",
+                "\x1b]44401;event;cmd;{{\"action\":\"coord\",\"from_dx\":{dx},\"from_dy\":{dy},\"len\":{char_len},\"text\":\"{}\"}}\x1b\\",
                 json_escape(text),
             ));
         }
@@ -221,7 +221,7 @@ fn encode_word_check(check: &WordCheck, delta_at: &dyn Fn(usize) -> (i32, i32), 
         } => {
             let (dx, dy) = delta_at(*char_start);
             out.push_str(&format!(
-                "\x1b]1334;event;cmd;{{\"action\":\"unset_var\",\"from_dx\":{dx},\"from_dy\":{dy},\"len\":{char_len},\"name\":\"{}\"}}\x1b\\",
+                "\x1b]44401;event;cmd;{{\"action\":\"unset_var\",\"from_dx\":{dx},\"from_dy\":{dy},\"len\":{char_len},\"name\":\"{}\"}}\x1b\\",
                 json_escape(name),
             ));
         }
@@ -232,17 +232,17 @@ fn encode_word_check(check: &WordCheck, delta_at: &dyn Fn(usize) -> (i32, i32), 
         } => {
             let (dx, dy) = delta_at(*char_start);
             out.push_str(&format!(
-                "\x1b]1334;event;cmd;{{\"action\":\"operator\",\"from_dx\":{dx},\"from_dy\":{dy},\"len\":{char_len},\"op\":\"{}\"}}\x1b\\",
+                "\x1b]44401;event;cmd;{{\"action\":\"operator\",\"from_dx\":{dx},\"from_dy\":{dy},\"len\":{char_len},\"op\":\"{}\"}}\x1b\\",
                 json_escape(op),
             ));
         }
     }
 }
 
-/// Encode environment context as an OSC 1334 `env` event.
+/// Encode environment context as an OSC 44401 `env` event.
 pub fn encode_env_context(ctx: &EnvContext) -> String {
     format!(
-        "\x1b]1334;event;env;{{\"action\":\"context\",\"root\":{},\"ssh\":{},\"ssh_host\":\"{}\",\"prod\":{},\"nix\":{},\"label\":\"{}\"}}\x1b\\",
+        "\x1b]44401;event;env;{{\"action\":\"context\",\"root\":{},\"ssh\":{},\"ssh_host\":\"{}\",\"prod\":{},\"nix\":{},\"label\":\"{}\"}}\x1b\\",
         ctx.root,
         ctx.ssh,
         json_escape(&ctx.ssh_host),
@@ -274,7 +274,7 @@ pub fn emit_direnv(state: &str, dir: &str) {
         return;
     }
     let seq = format!(
-        "\x1b]1334;event;env;{{\"action\":\"direnv\",\"state\":\"{}\",\"dir\":\"{}\"}}\x1b\\",
+        "\x1b]44401;event;env;{{\"action\":\"direnv\",\"state\":\"{}\",\"dir\":\"{}\"}}\x1b\\",
         json_escape(state),
         json_escape(&truncate(dir))
     );
@@ -293,17 +293,17 @@ pub fn emit_jobs(running: usize, stopped: usize) {
         return;
     }
     let seq = format!(
-        "\x1b]1334;event;env;{{\"action\":\"jobs\",\"running\":{running},\"stopped\":{stopped}}}\x1b\\"
+        "\x1b]44401;event;env;{{\"action\":\"jobs\",\"running\":{running},\"stopped\":{stopped}}}\x1b\\"
     );
     write_stdout(&seq);
 }
 
-/// Emit a pre-encoded OSC 1334 topic event to stdout.
+/// Emit a pre-encoded OSC 44401 topic event to stdout.
 pub fn emit_raw(topic: &str, body_json: &str) {
     if !super::enabled() {
         return;
     }
-    let seq = format!("\x1b]1334;event;{topic};{body_json}\x1b\\");
+    let seq = format!("\x1b]44401;event;{topic};{body_json}\x1b\\");
     write_stdout(&seq);
 }
 
@@ -312,7 +312,7 @@ pub fn emit_vi_mode(out: &mut impl Write, mode: &str) {
     if !super::enabled() {
         return;
     }
-    let seq = format!("\x1b]1334;event;mode;{{\"action\":\"vi\",\"mode\":\"{mode}\"}}\x1b\\");
+    let seq = format!("\x1b]44401;event;mode;{{\"action\":\"vi\",\"mode\":\"{mode}\"}}\x1b\\");
     let _ = out.write_all(seq.as_bytes());
     let _ = out.flush();
 }
@@ -323,7 +323,7 @@ pub fn emit_vi_op(out: &mut impl Write, op: Option<char>) {
         return;
     }
     let label = op.map(|c| c.to_string()).unwrap_or_default();
-    let seq = format!("\x1b]1334;event;mode;{{\"action\":\"vi_op\",\"op\":\"{label}\"}}\x1b\\");
+    let seq = format!("\x1b]44401;event;mode;{{\"action\":\"vi_op\",\"op\":\"{label}\"}}\x1b\\");
     let _ = out.write_all(seq.as_bytes());
     let _ = out.flush();
 }
@@ -333,7 +333,7 @@ pub fn emit_lang_mode(lang: &str) {
     if !super::enabled() {
         return;
     }
-    let seq = format!("\x1b]1334;event;mode;{{\"action\":\"lang\",\"lang\":\"{lang}\"}}\x1b\\");
+    let seq = format!("\x1b]44401;event;mode;{{\"action\":\"lang\",\"lang\":\"{lang}\"}}\x1b\\");
     write_stdout(&seq);
 }
 
@@ -342,7 +342,7 @@ pub fn emit_edit_action(out: &mut impl Write, action: &str) {
     if !super::enabled() {
         return;
     }
-    let seq = format!("\x1b]1334;event;edit;{{\"action\":\"{action}\"}}\x1b\\");
+    let seq = format!("\x1b]44401;event;edit;{{\"action\":\"{action}\"}}\x1b\\");
     let _ = out.write_all(seq.as_bytes());
     let _ = out.flush();
 }
@@ -353,7 +353,7 @@ pub fn emit_cd(dir: &str, git: bool) {
         return;
     }
     let seq = format!(
-        "\x1b]1334;event;env;{{\"action\":\"cd\",\"dir\":\"{}\",\"git\":{git}}}\x1b\\",
+        "\x1b]44401;event;env;{{\"action\":\"cd\",\"dir\":\"{}\",\"git\":{git}}}\x1b\\",
         json_escape(&truncate(dir))
     );
     write_stdout(&seq);
@@ -364,7 +364,7 @@ pub fn emit_sync(kind: &str) {
     if !super::enabled() {
         return;
     }
-    let seq = format!("\x1b]1334;event;env;{{\"action\":\"sync\",\"kind\":\"{kind}\"}}\x1b\\");
+    let seq = format!("\x1b]44401;event;env;{{\"action\":\"sync\",\"kind\":\"{kind}\"}}\x1b\\");
     write_stdout(&seq);
 }
 
@@ -373,7 +373,7 @@ pub fn emit_veto(kind: &str) {
     if !super::enabled() {
         return;
     }
-    let seq = format!("\x1b]1334;event;cmd;{{\"action\":\"veto\",\"kind\":\"{kind}\"}}\x1b\\");
+    let seq = format!("\x1b]44401;event;cmd;{{\"action\":\"veto\",\"kind\":\"{kind}\"}}\x1b\\");
     write_stdout(&seq);
 }
 
@@ -383,7 +383,7 @@ pub fn emit_chain_stopped(from: &str) {
         return;
     }
     let seq = format!(
-        "\x1b]1334;event;cmd;{{\"action\":\"chain_stopped\",\"from\":\"{}\"}}\x1b\\",
+        "\x1b]44401;event;cmd;{{\"action\":\"chain_stopped\",\"from\":\"{}\"}}\x1b\\",
         json_escape(&truncate(from))
     );
     write_stdout(&seq);
@@ -394,7 +394,7 @@ pub fn emit_hist_expand(ok: bool) {
     if !super::enabled() {
         return;
     }
-    let seq = format!("\x1b]1334;event;cmd;{{\"action\":\"hist_expand\",\"ok\":{ok}}}\x1b\\");
+    let seq = format!("\x1b]44401;event;cmd;{{\"action\":\"hist_expand\",\"ok\":{ok}}}\x1b\\");
     write_stdout(&seq);
 }
 
@@ -406,12 +406,12 @@ fn write_stdout(seq: &str) {
 
 pub(super) fn encode_simple(pending: &Pending) -> Option<String> {
     match pending {
-        Pending::Clear => Some("\x1b]1334;event;edit;{\"action\":\"clear\"}\x1b\\".to_string()),
+        Pending::Clear => Some("\x1b]44401;event;edit;{\"action\":\"clear\"}\x1b\\".to_string()),
         Pending::Accept { line_len } => Some(format!(
-            "\x1b]1334;event;edit;{{\"action\":\"accept\",\"line_len\":{line_len}}}\x1b\\"
+            "\x1b]44401;event;edit;{{\"action\":\"accept\",\"line_len\":{line_len}}}\x1b\\"
         )),
         Pending::Interrupt => {
-            Some("\x1b]1334;event;edit;{\"action\":\"interrupt\"}\x1b\\".to_string())
+            Some("\x1b]44401;event;edit;{\"action\":\"interrupt\"}\x1b\\".to_string())
         }
         Pending::CommandEnd {
             status,
@@ -419,13 +419,13 @@ pub(super) fn encode_simple(pending: &Pending) -> Option<String> {
             elevated,
             danger,
         } => Some(format!(
-            "\x1b]1334;event;edit;{{\"action\":\"command_end\",\"status\":{status},\"duration_ms\":{duration_ms},\"elevated\":{elevated},\"danger\":{danger}}}\x1b\\"
+            "\x1b]44401;event;edit;{{\"action\":\"command_end\",\"status\":{status},\"duration_ms\":{duration_ms},\"elevated\":{elevated},\"danger\":{danger}}}\x1b\\"
         )),
         _ => None,
     }
 }
 
-/// Encode `pending` as `\x1b]1334;event;edit;{...}\x1b\\` with cursor-relative coordinates.
+/// Encode `pending` as `\x1b]44401;event;edit;{...}\x1b\\` with cursor-relative coordinates.
 pub fn encode_osc(
     prompt: &str,
     plain_after: &str,
@@ -548,7 +548,7 @@ pub fn encode_osc(
             "{{\"action\":\"command_end\",\"status\":{status},\"duration_ms\":{duration_ms},\"elevated\":{elevated},\"danger\":{danger}}}"
         ),
     };
-    format!("\x1b]1334;event;edit;{body}\x1b\\")
+    format!("\x1b]44401;event;edit;{body}\x1b\\")
 }
 
 pub(super) fn truncate(s: &str) -> String {

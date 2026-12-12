@@ -180,7 +180,7 @@ impl OsloHelper {
         highlight::paint(line, &ctx)
     }
 
-    /// Analyze a shell line for semantic OSC 1334 feedback events.
+    /// Analyze a shell line for semantic OSC 44401 feedback events.
     #[cfg(feature = "spark")]
     pub fn analyze_semantic(
         &self,
@@ -233,7 +233,7 @@ impl OsloHelper {
         edit::semantic::analyze(line, cursor, &hooks)
     }
 
-    /// Analyze a shell line for semantic OSC 1334 feedback events (no-op without `spark`).
+    /// Analyze a shell line for semantic OSC 44401 feedback events (no-op without `spark`).
     #[cfg(not(feature = "spark"))]
     pub fn analyze_semantic(
         &self,

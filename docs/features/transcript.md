@@ -82,7 +82,7 @@ The command between the brackets is left exactly as it was typed. A command too 
 keeps its brackets and loses the lead-in rather than being cut.
 
 **The divider is an indexed colour, not a theme slot.** `"1"` is palette entry 1, which a terminal
-can retint on its own without the shell being told — hexe's `OSC 1330` namespaces do exactly that,
+can retint on its own without the shell being told — hexe's `OSC 44100` namespaces do exactly that,
 so the divider can be recoloured for a whole pane after the fact. A theme slot would be resolved
 here and baked into the bytes, and no palette could reach it afterwards. A hex value or a colour
 name works too; anything that is not a colour falls back to the theme's `prompt.aside`.
@@ -156,7 +156,7 @@ Fold from `frame;end` to `133;D` and the header stays.
 
 **Its own number, not a key inside `OSC 133`.** That vocabulary is shared with every other shell, and
 a key oslo invented there is one those shells' terminals have to guess at. 1440 is adjacent to 133
-and clear of hexe's 1330, which made the same call for its palette protocol and reserved 133 for
+and clear of hexe's 44100, which made the same call for its palette protocol and reserved 133 for
 exactly this reason.
 
 The verb comes first — `frame` is the only one today, so a later `fold` or `title` is another verb

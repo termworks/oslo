@@ -1,4 +1,4 @@
-//! Semantic command-line and environment analysis for OSC 1334 visual feedback.
+//! Semantic command-line and environment analysis for OSC 44401 visual feedback.
 
 mod checks;
 mod danger;
