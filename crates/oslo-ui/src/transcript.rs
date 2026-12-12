@@ -112,7 +112,7 @@ pub fn osc() -> u32 {
     }
 }
 
-/// Adjacent to `OSC 133`, whose region a transcript sits inside, and clear of hexe's `1330`.
+/// Adjacent to `OSC 133`, whose region a transcript sits inside, and clear of hexe's `44100`.
 pub const DEFAULT_OSC: u32 = 1440;
 
 /// Whether a number may be used for this.

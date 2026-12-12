@@ -1,4 +1,4 @@
-//! Semantic line-editor events emitted via OSC 1334 for external visualizers (e.g. hexe + pixy).
+//! Semantic line-editor events emitted via OSC 44401 for external visualizers (e.g. hexe + pixy).
 
 use super::keymap::{Action, action};
 use super::layout::Placed;
@@ -13,7 +13,7 @@ pub use semantic_emit::{encode_env_context, encode_osc};
 
 const MAX_TEXT: usize = 256;
 
-/// Whether this shell should emit OSC 1334 semantic edit events.
+/// Whether this shell should emit OSC 44401 semantic edit events.
 pub fn enabled() -> bool {
     if let Ok(val) = std::env::var("OSLO_SPARK") {
         return !matches!(val.as_str(), "" | "0" | "false" | "off" | "no");
@@ -105,7 +105,7 @@ pub struct Before {
     pub col: usize,
 }
 
-/// Tracks before/after line-editor state and emits OSC 1334 payloads after redraw.
+/// Tracks before/after line-editor state and emits OSC 44401 payloads after redraw.
 pub struct Tracker {
     active: bool,
     before: Before,
@@ -258,7 +258,7 @@ impl Tracker {
         let right_w = crate::dropdown::width::display_width(right);
         let dy = -(at_row as i32);
         let seq = format!(
-            "\x1b]1334;event;edit;{{\"action\":\"focus_wake\",\"left_w\":{left_w},\"right_w\":{right_w},\"from_dy\":{dy}}}\x1b\\"
+            "\x1b]44401;event;edit;{{\"action\":\"focus_wake\",\"left_w\":{left_w},\"right_w\":{right_w},\"from_dy\":{dy}}}\x1b\\"
         );
         let _ = out.write_all(seq.as_bytes());
         let _ = out.flush();

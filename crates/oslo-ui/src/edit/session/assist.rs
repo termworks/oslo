@@ -192,7 +192,7 @@ pub trait Assist {
         None
     }
 
-    /// Semantic analysis of the current buffer for OSC 1334 visual feedback.
+    /// Semantic analysis of the current buffer for OSC 44401 visual feedback.
     fn semantic_snapshot(
         &mut self,
         _line: &str,

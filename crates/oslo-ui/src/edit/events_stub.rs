@@ -1,4 +1,4 @@
-//! No-op OSC 1334 event tracker when built without the `spark` feature.
+//! No-op OSC 44401 event tracker when built without the `spark` feature.
 
 use super::layout::Placed;
 use super::semantic::EnvContext;

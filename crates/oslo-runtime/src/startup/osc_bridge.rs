@@ -1,10 +1,10 @@
-//! Central bridge forwarding lifecycle hooks and user `emit` events to OSC 1334.
+//! Central bridge forwarding lifecycle hooks and user `emit` events to OSC 44401.
 
 use oslo_base::hooks::at;
 use oslo_base::value::Value;
 use oslo_ui::edit::events::{self, Tracker};
 
-/// Emit OSC 1334 notifications for selected shell lifecycle hooks.
+/// Emit OSC 44401 notifications for selected shell lifecycle hooks.
 pub(crate) fn on_hook(index: usize, fields: &[(&str, &str)]) {
     if !events::enabled() {
         return;
@@ -61,7 +61,7 @@ pub(crate) fn on_hook(index: usize, fields: &[(&str, &str)]) {
     }
 }
 
-/// Forward user `emit <name> [payload]` events to OSC 1334 under topic `user`.
+/// Forward user `emit <name> [payload]` events to OSC 44401 under topic `user`.
 pub(crate) fn on_user_emit(name: &str, payload: &Value) {
     if !events::enabled() || name.is_empty() {
         return;
