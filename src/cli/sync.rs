@@ -137,6 +137,129 @@ pub(crate) fn print_help() {
     );
 }
 
+fn run_knot_pipe_env() -> i32 {
+    use std::os::fd::FromRawFd;
+
+    let side = std::env::var("KNOT_SIDE").unwrap_or_default();
+    let fd_str = std::env::var("KNOT_PIPE_FD").ok();
+    let scopes_env = std::env::var("KNOT_SCOPES").unwrap_or_default();
+    let dir_env = std::env::var("KNOT_DIRECTION").unwrap_or_default();
+    let dry_run = std::env::var("KNOT_DRY_RUN").as_deref() == Ok("1");
+    let self_role = std::env::var("KNOT_SELF_ROLE").unwrap_or_default();
+    let peer_name = std::env::var("KNOT_PEER_NAME").unwrap_or_default();
+
+    // Clear KNOT_* markers so any child processes never inherit pipe mode.
+    unsafe {
+        std::env::remove_var("KNOT_PROTO");
+        std::env::remove_var("KNOT_PIPE_FD");
+        std::env::remove_var("KNOT_SIDE");
+    }
+
+    let (cfg, _lua_guard) = oslo_runtime::lua::api::sync::load_config();
+    let profile = oslo::track::profile::current();
+    let mut only_vec = Vec::new();
+    if !scopes_env.trim().is_empty() && push_scopes(&mut only_vec, scopes_env.trim()).is_err() {
+        return fail("invalid KNOT_SCOPES");
+    }
+    let scopes = resolve_scopes(&only_vec, &cfg);
+
+    let mut lk = match SyncLock::load(None) {
+        Ok(l) => l,
+        Err(e) => return fail(&e),
+    };
+    if self_role == "relay" {
+        lk.self_id.role = PeerRole::Relay;
+    }
+    let node = match NodeStore::from_env(lk.self_id.role, profile) {
+        Ok(n) => n,
+        Err(e) => return fail(&e),
+    };
+
+    let direction = match dir_env.trim() {
+        "pull" => Direction::Pull,
+        "push" => Direction::Push,
+        _ => Direction::Both,
+    };
+
+    if let Some(fd_raw) = fd_str.and_then(|s| s.trim().parse::<i32>().ok()) {
+        if fd_raw < 3 {
+            return fail("invalid KNOT_PIPE_FD");
+        }
+        let rd_file = unsafe { std::fs::File::from_raw_fd(fd_raw) };
+        let wr_file = match rd_file.try_clone() {
+            Ok(f) => f,
+            Err(e) => return fail(&format!("clone KNOT_PIPE_FD failed: {e}")),
+        };
+        let mut reader = BufReader::new(rd_file);
+        let mut writer = BufWriter::new(wr_file);
+        return run_knot_pipe_io(
+            &side,
+            &mut reader,
+            &mut writer,
+            &node,
+            &mut lk,
+            &scopes,
+            direction,
+            dry_run,
+            &peer_name,
+        );
+    }
+
+    let mut reader = BufReader::new(std::io::stdin());
+    let mut writer = BufWriter::new(std::io::stdout());
+    run_knot_pipe_io(
+        &side,
+        &mut reader,
+        &mut writer,
+        &node,
+        &mut lk,
+        &scopes,
+        direction,
+        dry_run,
+        &peer_name,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_knot_pipe_io<R: std::io::BufRead, W: std::io::Write>(
+    side: &str,
+    reader: &mut R,
+    writer: &mut W,
+    node: &NodeStore,
+    lk: &mut SyncLock,
+    scopes: &[String],
+    direction: Direction,
+    dry_run: bool,
+    peer_name: &str,
+) -> i32 {
+    if side == "client" {
+        match run_initiator(
+            reader, writer, node, lk, None, scopes, direction, dry_run, true, false,
+        ) {
+            Ok(outcome) => {
+                let label = if peer_name.is_empty() {
+                    outcome.remote_peer.as_str()
+                } else {
+                    peer_name
+                };
+                println!(
+                    "oslo sync {}: pulled {}, pushed {}",
+                    label,
+                    outcome.pulled_total(),
+                    outcome.pushed_total()
+                );
+                0
+            }
+            Err(e) => fail(&e),
+        }
+    } else {
+        match run_responder(reader, writer, node, lk, scopes, true, false, false) {
+            Ok(()) => 0,
+            Err(e) => fail(&e),
+        }
+    }
+}
+
 /// Entry point for `oslo sync` and `oslo profile sync`.
 pub(crate) fn run(args: &[String]) -> i32 {
     // Ignore SIGPIPE so a remote that closes stdin/stdout early yields a clean error instead of dying silently.
@@ -145,6 +268,9 @@ pub(crate) fn run(args: &[String]) -> i32 {
             nix::sys::signal::Signal::SIGPIPE,
             nix::sys::signal::SigHandler::SigIgn,
         );
+    }
+    if std::env::var("KNOT_PROTO").as_deref() == Ok("knot-pipe/1") {
+        return run_knot_pipe_env();
     }
     if let Some(sub) = args.first().map(String::as_str) {
         match sub {
