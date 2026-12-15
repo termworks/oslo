@@ -169,7 +169,7 @@ fn fresh_socket_path() -> Result<PathBuf, String> {
     getrandom::fill(&mut rand).map_err(|e| format!("random bytes: {e}"))?;
     let hex: String = rand.iter().map(|b| format!("{b:02x}")).collect();
     let name = format!("{}-{hex}.sock", std::process::id());
-    let candidate = wire::family_dir().join("ssh-secret").join(&name);
+    let candidate = wire::tool_dir("oslo").join("ssh-secret").join(&name);
     if !wire::too_long(&candidate) {
         return Ok(candidate);
     }

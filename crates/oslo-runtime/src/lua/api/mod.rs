@@ -243,6 +243,7 @@ pub fn install(host: &dyn Host, registry: &Registry, env: Arc<Mutex<Environment>
     oslo.set_str("state", state::build());
     // The one native the client library needs; the framing and the verbs are plain Lua on top.
     oslo.set_str("stream", stream::build());
+    oslo.set_str("uid", Value::int(oslo_base::wire::uid() as i64));
     // The other half: what a peer may ask *this* shell. Nothing binds until `serve()` runs.
     oslo.set_str("live", live::build(&env));
     oslo.set_str("messages", messages::build());

@@ -1,7 +1,7 @@
 //! `oslo.stream` — a unix socket, as a Lua handle.
 //!
 //! ```lua
-//! local h = oslo.stream.connect("/run/user/1000/onix/hexe/main.sock")
+//! local h = oslo.stream.connect("/run/user/1000/hexe/api@main.sock")
 //! h:send(bytes)
 //! local reply = h:recv()
 //! h:close()
@@ -81,6 +81,12 @@ pub fn build() -> Value {
 
 /// Connect with a deadline, and apply the same deadline to reads and writes.
 fn dial(path: &str, timeout_ms: i64) -> std::io::Result<UnixStream> {
+    if oslo_base::wire::too_long(std::path::Path::new(path)) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "socket path exceeds 107 bytes",
+        ));
+    }
     let limit = Duration::from_millis(timeout_ms.max(1) as u64);
     let sock = UnixStream::connect(path)?;
     sock.set_read_timeout(Some(limit))?;

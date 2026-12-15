@@ -109,6 +109,7 @@ fn start_at(path: PathBuf, env: &Arc<Mutex<Environment>>) -> Result<PathBuf, Str
     sweep(dir);
     let listener =
         UnixListener::bind(&path).map_err(|e| format!("bind {}: {e}", path.display()))?;
+    restrict_socket(&path);
     let listener = above_the_scripts_range(listener);
 
     STOPPING.store(false, Ordering::SeqCst);
@@ -184,6 +185,11 @@ fn sweep(dir: &Path) {
 fn restrict(dir: &Path) {
     use std::os::unix::fs::PermissionsExt;
     let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+}
+
+fn restrict_socket(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
 }
 
 /// Move the listener out of the range a script may redirect.
@@ -316,7 +322,7 @@ fn serve_connection(mut stream: UnixStream, env: &Arc<Mutex<Environment>>) {
 fn read_frame(stream: &mut UnixStream) -> Option<Vec<u8>> {
     let mut head = [0u8; wire::HEADER];
     stream.read_exact(&mut head).ok()?;
-    let len = wire::body_len(head)?;
+    let len = wire::request_len(head)?;
     let mut body = vec![0u8; len];
     stream.read_exact(&mut body).ok()?;
     Some(body)

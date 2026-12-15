@@ -31,9 +31,16 @@ end
 
 local M = { _NAME = "oslo", _VERSION = 1 }
 
--- Every global this family answers to. The file is copied between siblings, so a lookup that knew
--- only its own name would fail on exactly the hosts it is meant to run in.
-local FAMILY = { "oslo", "hexe" }
+local FAMILY = { "oslo", "hexe", "term", "magi", "trek", "knot" }
+local MAX_FRAME = 4 * 1024 * 1024
+
+local function host_uid()
+  for _, name in ipairs(FAMILY) do
+    local h = _G[name]
+    if h and h.uid ~= nil then return tostring(h.uid) end
+  end
+  return os.getenv("UID") or "0"
+end
 
 -- ---------------------------------------------------------------- JSON, in Lua
 
@@ -241,7 +248,9 @@ function Session:call(name, ...)
 
   local head, gone = exactly(self.handle, 4)
   if not head then return nil, gone end
-  local body, cut = exactly(self.handle, be32(head))
+  local len = be32(head)
+  if len > MAX_FRAME then return nil, "reply frame exceeds 4 MiB" end
+  local body, cut = exactly(self.handle, len)
   if not body then return nil, cut end
 
   local reply = decode(body)
@@ -315,8 +324,8 @@ local function find(where)
 
   local runtime = os.getenv("XDG_RUNTIME_DIR")
   local dir = (runtime and runtime ~= "")
-    and (runtime .. "/onix/oslo")
-    or ("/tmp/onix-" .. (os.getenv("UID") or "0") .. "/oslo")
+    and (runtime .. "/oslo")
+    or ("/tmp/oslo-" .. host_uid())
   if named then return { { path = dir .. "/" .. named .. ".sock" } } end
 
   -- No id and no env var: the newest socket in the directory. Plain Lua cannot list one, so this
@@ -369,14 +378,19 @@ function M.connect(where)
     return nil, "no oslo socket found — is one serving? see `oslo.live.serve()`"
   end
 
+  local self_sock = _G.oslo and _G.oslo.__self_socket
   local timeout = type(where) == "table" and where.timeout_ms or nil
   local last
   for _, candidate in ipairs(candidates) do
-    local handle, why = transport.connect(candidate.path, timeout)
-    if handle then
-      return attach(setmetatable({ handle = handle, path = candidate.path }, Session))
+    if self_sock and candidate.path == self_sock then
+      last = "refusing to connect to own socket"
+    else
+      local handle, why = transport.connect(candidate.path, timeout)
+      if handle then
+        return attach(setmetatable({ handle = handle, path = candidate.path }, Session))
+      end
+      last = why
     end
-    last = why
   end
   return nil, last or "nothing was listening"
 end
@@ -415,7 +429,7 @@ end
 local function tool_dir(tool)
   local runtime = os.getenv("XDG_RUNTIME_DIR")
   if runtime and runtime ~= "" then return runtime .. "/" .. tool end
-  return "/tmp/" .. tool .. "-" .. (os.getenv("UID") or "0")
+  return "/tmp/" .. tool .. "-" .. host_uid()
 end
 
 local function descriptor(tool)
