@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.10.5] - 2026-12-15
+
+### <!-- 0 -->⛰️  Features
+
+- Add client verb and harden stub
+
 ## [0.10.4] - 2026-12-15
 
 ### <!-- 1 -->🐛 Bug Fixes
