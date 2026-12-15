@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.10.6] - 2026-12-15
+
+### <!-- 1 -->🐛 Bug Fixes
+
+- Retry eintr on unix socket io
+
 ## [0.10.5] - 2026-12-15
 
 ### <!-- 0 -->⛰️  Features
