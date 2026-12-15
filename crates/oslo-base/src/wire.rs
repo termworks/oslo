@@ -8,16 +8,10 @@
 //! # The path
 //!
 //! ```text
-//! $XDG_RUNTIME_DIR/onix/<tool>/<session>.sock
+//! $XDG_RUNTIME_DIR/<tool>/<session>.sock
 //! ```
 //!
-//! `$XDG_RUNTIME_DIR` because it is per-user, mode 0700 by the login manager, and cleared when the
-//! session ends — so a socket left behind by a killed shell does not outlive the login, and no other
-//! user can reach it. `/tmp` has none of those properties and is the reason a world-readable
-//! `/tmp/hexe-env-*` was a finding rather than a design.
-//!
-//! Falling back to `/tmp/onix-<uid>` when there is no runtime directory keeps a `su -` session or a
-//! container working, and the uid in the name keeps two users off each other's path.
+//! Falls back to `/tmp/<tool>-<uid>/<session>.sock` when `$XDG_RUNTIME_DIR` is unset.
 //!
 //! # The frame
 //!
@@ -27,11 +21,11 @@
 
 use std::path::PathBuf;
 
-/// The directory every tool in the family puts its sockets under.
-pub const FAMILY: &str = "onix";
-
 /// Bytes of length prefix on every frame.
 pub const HEADER: usize = 4;
+
+/// Maximum incoming request payload in bytes.
+pub const MAX_REQUEST: usize = 64 * 1024;
 
 /// What `sockaddr_un.path` holds, including the terminator.
 ///
@@ -48,26 +42,25 @@ pub const MAX_SOCKET_PATH: usize = 108;
 /// pathological call allocating without end, on both sides of the connection.
 pub const MAX_FRAME: usize = 4 * 1024 * 1024;
 
-/// `$XDG_RUNTIME_DIR/onix`, or a per-user directory under `/tmp` when there is none.
-pub fn family_dir() -> PathBuf {
+/// Current process real UID.
+pub fn uid() -> u32 {
+    nix::unistd::getuid().as_raw()
+}
+
+/// `$XDG_RUNTIME_DIR/<tool>`, or `/tmp/<tool>-<uid>` when unset.
+pub fn tool_dir(tool: &str) -> PathBuf {
     match std::env::var_os("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty()) {
-        Some(runtime) => PathBuf::from(runtime).join(FAMILY),
-        None => PathBuf::from(format!("/tmp/{FAMILY}-{}", nix::unistd::getuid().as_raw())),
+        Some(runtime) => PathBuf::from(runtime).join(tool),
+        None => PathBuf::from(format!("/tmp/{tool}-{}", uid())),
     }
 }
 
-/// Where `tool`'s socket for `session` is, or would be.
-///
-/// Answers a path whether or not anything is listening: finding out is the caller's `connect`, and a
-/// function that stat'd here would answer differently depending on when it was asked.
-///
-/// `None` for the session means this process's own, which is what a tool asks when it is about to
-/// bind one.
+/// Socket path for `tool` and `session` (`None` uses this process's session id).
 pub fn socket_path(tool: &str, session: Option<&str>) -> PathBuf {
     let session = session
         .map(str::to_string)
         .unwrap_or_else(crate::track::session::id);
-    family_dir().join(tool).join(format!("{session}.sock"))
+    tool_dir(tool).join(format!("{session}.sock"))
 }
 
 /// Whether `path` is past what a unix socket address can hold — see [`MAX_SOCKET_PATH`].
@@ -82,13 +75,16 @@ pub fn header(len: usize) -> [u8; HEADER] {
     (len as u32).to_be_bytes()
 }
 
-/// The body length a header names, or `None` when it is over [`MAX_FRAME`].
-///
-/// Refused rather than clamped: a length that large is a desynchronised stream or a hostile peer,
-/// and reading `MAX_FRAME` of whatever follows would be obeying it.
+/// The body length a header names, or `None` when it exceeds [`MAX_FRAME`].
 pub fn body_len(head: [u8; HEADER]) -> Option<usize> {
     let len = u32::from_be_bytes(head) as usize;
     (len <= MAX_FRAME).then_some(len)
+}
+
+/// The request length a header names, or `None` when it exceeds [`MAX_REQUEST`].
+pub fn request_len(head: [u8; HEADER]) -> Option<usize> {
+    let len = u32::from_be_bytes(head) as usize;
+    (len <= MAX_REQUEST).then_some(len)
 }
 
 #[cfg(test)]
@@ -104,6 +100,10 @@ mod tests {
         let other = socket_path("hexe", Some("session-one"));
 
         assert!(one.ends_with("oslo/session-one.sock"), "{one:?}");
+        assert!(
+            !one.to_string_lossy().contains("/onix/"),
+            "no /onix/ prefix: {one:?}"
+        );
         assert_ne!(one, two, "two sessions of one tool are two sockets");
         assert_ne!(one, other, "two tools are two sockets");
         assert_eq!(one.parent(), two.parent(), "and one directory per tool");
@@ -138,5 +138,7 @@ mod tests {
         assert_eq!(body_len(header(MAX_FRAME)), Some(MAX_FRAME));
         assert_eq!(body_len((MAX_FRAME as u32 + 1).to_be_bytes()), None);
         assert_eq!(body_len(u32::MAX.to_be_bytes()), None);
+        assert_eq!(request_len(header(MAX_REQUEST)), Some(MAX_REQUEST));
+        assert_eq!(request_len((MAX_REQUEST as u32 + 1).to_be_bytes()), None);
     }
 }

@@ -122,7 +122,7 @@ The copy exists **only while serving**. A shell that never binds a socket never 
 ## Where it lives, and who may reach it
 
 ```
-$XDG_RUNTIME_DIR/onix/<tool>/<session>.sock        the directory is 0700
+$XDG_RUNTIME_DIR/<tool>/<session>.sock        directory 0700, socket 0600
 ```
 
 `$XDG_RUNTIME_DIR` because it is per-user, cleared at logout, and not `/tmp`. The directory mode is
@@ -140,7 +140,8 @@ is the staleness check. It is the only one that cannot be raced.
 | | |
 |---|---|
 | connections at once | 8 |
-| frame | 4 MiB, refused rather than clamped |
+| request frame | 64 KiB, refused rather than clamped |
+| reply frame | 4 MiB, refused rather than clamped |
 | idle connection | 30 s |
 | client connect / read / write | 5 s, overridable |
 | encode depth | 24 |
