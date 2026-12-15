@@ -23,21 +23,26 @@
 
 local transport = ...
 
--- Where the socket primitive comes from when the caller did not say. Inside oslo the whole library
--- is already there; elsewhere a host that named its own `__stream` is honoured too.
-if not transport then
-  transport = (_G.oslo and _G.oslo.stream) or _G.__stream
-end
-
 local M = { _NAME = "oslo", _VERSION = 1 }
 
 local FAMILY = { "oslo", "hexe", "term", "magi", "trek", "knot" }
 local MAX_FRAME = 4 * 1024 * 1024
 
+if not transport then
+  for _, name in ipairs(FAMILY) do
+    local h = _G[name]
+    if type(h) == "table" and h.stream then transport = h.stream; break end
+  end
+  transport = transport or _G.__stream
+end
+
 local function host_uid()
   for _, name in ipairs(FAMILY) do
     local h = _G[name]
-    if h and h.uid ~= nil then return tostring(h.uid) end
+    if type(h) == "table" and h.uid ~= nil then
+      local u = type(h.uid) == "function" and h.uid() or h.uid
+      if u ~= nil then return tostring(u) end
+    end
   end
   return os.getenv("UID") or "0"
 end
@@ -253,7 +258,8 @@ function Session:call(name, ...)
   local body, cut = exactly(self.handle, len)
   if not body then return nil, cut end
 
-  local reply = decode(body)
+  local ok_dec, reply = pcall(decode, body)
+  if not ok_dec or type(reply) ~= "table" then return nil, tostring(reply) end
   if not reply.ok then return nil, reply.error or "the shell refused the call" end
   -- `result` is a list of return values, so one Lua call answers with what the remote one did.
   return table.unpack(reply.result or {}, 1, reply.n or #(reply.result or {}))
@@ -282,7 +288,7 @@ end
 -- you what a peer can do to your shell. A surface you have to run something to learn is one nobody
 -- audits.
 local SURFACE = {
-  "cwd", "session", "verbs",
+  "cwd", "session", "verbs", "client",
   "env.get", "env.all", "env.set",
   "macros.get",
   "notify",
