@@ -60,6 +60,7 @@ pub const VERBS: &[(&str, &str)] = &[
     ("cwd", "the directory the shell is in"),
     ("session", "this shell's session id"),
     ("verbs", "this list"),
+    ("client", "the plain-Lua client library source"),
     ("env.get", "one variable, exactly as the shell has it"),
     ("env.all", "every exported variable, as a record"),
     ("env.set", "set one variable in the running shell"),
@@ -226,6 +227,7 @@ pub(crate) fn dispatch(
                 .map(|(name, about)| serde_json::json!({ "name": name, "about": about }))
                 .collect(),
         )]),
+        "client" => Ok(vec![Json::String(CLIENT.to_string())]),
         "session" => Ok(vec![Json::String(oslo_base::track::session::id())]),
         "cwd" => Ok(vec![Json::String(
             std::env::current_dir()

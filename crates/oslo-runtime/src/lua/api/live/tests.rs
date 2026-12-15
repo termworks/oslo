@@ -185,3 +185,11 @@ fn the_client_library_is_self_contained() {
         );
     }
 }
+
+#[test]
+fn client_verb_returns_embedded_client_source() {
+    let env = shell();
+    let out = dispatch("client", &[], &env, Duration::from_millis(50)).expect("client verb");
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].as_str(), Some(CLIENT));
+}
