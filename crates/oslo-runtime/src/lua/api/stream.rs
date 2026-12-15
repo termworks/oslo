@@ -88,7 +88,13 @@ fn dial(path: &str, timeout_ms: i64) -> std::io::Result<UnixStream> {
         ));
     }
     let limit = Duration::from_millis(timeout_ms.max(1) as u64);
-    let sock = UnixStream::connect(path)?;
+    let sock = loop {
+        match UnixStream::connect(path) {
+            Ok(s) => break s,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    };
     sock.set_read_timeout(Some(limit))?;
     sock.set_write_timeout(Some(limit))?;
     Ok(sock)
@@ -130,12 +136,15 @@ fn stream(sock: UnixStream, path: &str) -> Value {
             return failed("recv", "the stream is closed");
         };
         let mut buffer = vec![0u8; want];
-        match sock.read(&mut buffer) {
-            Ok(read) => {
-                buffer.truncate(read);
-                ok(Value::bytes(&buffer))
+        loop {
+            match sock.read(&mut buffer) {
+                Ok(read) => {
+                    buffer.truncate(read);
+                    break ok(Value::bytes(&buffer));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => break failed("recv", e),
             }
-            Err(e) => failed("recv", e),
         }
     });
 
