@@ -305,6 +305,18 @@ impl Keys {
                         self.buf.clear();
                         return Some(InputEvent::Key(Key::Cancel));
                     }
+                    if self.buf == [0x1b, b']'] && !waiting(self.fd, delay) {
+                        self.buf.clear();
+                        return Some(InputEvent::Key(Key::Alt(']')));
+                    }
+                    if self.buf.len() > 2
+                        && self.buf.starts_with(b"\x1b]")
+                        && !waiting(self.fd, delay.max(50))
+                    {
+                        self.buf.clear();
+                        self.took_resize();
+                        continue;
+                    }
                     if !self.fill() {
                         return None;
                     }
@@ -472,16 +484,28 @@ fn parse_csi(buf: &[u8]) -> Parsed {
     Parsed::Took(used, key(&buf[..used]))
 }
 
+const MAX_OSC_LEN: usize = 4096;
+
 fn parse_osc(buf: &[u8]) -> Parsed {
     let mut at = 2;
     while at < buf.len() {
-        if buf[at] == 0x07 {
-            return Parsed::Discard(at + 1);
+        match buf[at] {
+            0x07 => return Parsed::Discard(at + 1),
+            0x1b => {
+                return match buf.get(at + 1) {
+                    Some(b'\\') => Parsed::Discard(at + 2),
+                    Some(_) => Parsed::Discard(at),
+                    None => Parsed::Partial,
+                };
+            }
+            0x03 | 0x0a | 0x0d | 0x18 | 0x1a | RESIZE_MARK | CHILD_MARK => {
+                return Parsed::Discard(at);
+            }
+            _ => at += 1,
         }
-        if buf[at] == 0x1b && buf.get(at + 1) == Some(&b'\\') {
-            return Parsed::Discard(at + 2);
+        if at >= MAX_OSC_LEN {
+            return Parsed::Discard(at);
         }
-        at += 1;
     }
     Parsed::Partial
 }
@@ -523,5 +547,25 @@ mod tests {
     fn insert_is_a_key() {
         assert_eq!(key(b"\x1b[2~"), Key::Insert);
         assert_eq!(key(b"\x1b[3~"), Key::Delete, "its neighbour is untouched");
+    }
+
+    #[test]
+    fn unterminated_osc_recovers_on_escape_control_or_cap() {
+        assert_eq!(parse(b"\x1b]11;rgb:1/2/3\x07"), Parsed::Discard(15));
+        assert_eq!(parse(b"\x1b]11;rgb:1/2/3\x1b\\"), Parsed::Discard(16));
+        assert_eq!(parse(b"\x1b]4;1;rgb:12\x1b[I"), Parsed::Discard(12));
+        assert_eq!(parse(b"\x1b]4;1;rgb:12\x03"), Parsed::Discard(12));
+        assert_eq!(parse(b"\x1b]4;1;rgb:12\r"), Parsed::Discard(12));
+        assert_eq!(
+            parse(&[0x1b, b']', b'4', b';', RESIZE_MARK]),
+            Parsed::Discard(4)
+        );
+        assert_eq!(
+            parse(&[0x1b, b']', b'4', b';', CHILD_MARK]),
+            Parsed::Discard(4)
+        );
+        let mut huge = vec![0x1b, b']'];
+        huge.resize(MAX_OSC_LEN + 16, b'a');
+        assert_eq!(parse(&huge), Parsed::Discard(MAX_OSC_LEN));
     }
 }
