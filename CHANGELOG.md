@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.10.7] - 2026-12-17
+
+### <!-- 1 -->🐛 Bug Fixes
+
+- Recover from unterminated OSC input
+
 ## [0.10.6] - 2026-12-15
 
 ### <!-- 1 -->🐛 Bug Fixes
