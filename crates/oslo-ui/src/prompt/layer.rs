@@ -312,6 +312,7 @@ impl PromptLayerEmitter {
                 content_rows,
                 chrome,
                 focused,
+                caps.ext_uikit_44600,
             );
             if cfg != self.last_left_cfg {
                 if focus_changed {
@@ -379,6 +380,7 @@ impl PromptLayerEmitter {
                 1,
                 chrome,
                 focused,
+                caps.ext_uikit_44600,
             );
             if cfg != self.last_right_cfg {
                 let _ = write!(out, "\x1b]44200;cfg;{cfg}\x1b\\");
@@ -458,6 +460,7 @@ fn build_cfg(
     rh: usize,
     chrome: &PromptLayerChrome,
     focused: bool,
+    use_uikit: bool,
 ) -> String {
     let mut cfg = String::with_capacity(200);
     let _ = write!(cfg, "layer={name};z={z};pin=0;vis=1");
@@ -465,6 +468,16 @@ fn build_cfg(
         cfg.push_str(";local=1;clip=1");
     }
     let _ = write!(cfg, ";rx={rx}c;ry=cur-{offset_up}c;rw={rw}c;rh={rh}c");
+    if use_uikit {
+        cfg.push_str(";panel_a=0;backdrop_blur=0;radius=0");
+        if let Some(px) = chrome.pad_x {
+            let _ = write!(cfg, ";pad_x={px}");
+        }
+        if let Some(py) = chrome.pad_y {
+            let _ = write!(cfg, ";pad_y={py}");
+        }
+        return cfg;
+    }
     if !chrome.panel_bg.is_empty() {
         let _ = write!(cfg, ";panel_bg={}", chrome.panel_bg);
     }
