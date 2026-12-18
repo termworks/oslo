@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.10.8] - 2026-12-18
+
+### <!-- 0 -->⛰️  Features
+
+- Add OSC 44xxx glass prompt layers
+
 ## [0.10.7] - 2026-12-17
 
 ### <!-- 1 -->🐛 Bug Fixes
