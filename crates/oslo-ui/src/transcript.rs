@@ -23,9 +23,9 @@
 //! with 133 explicitly reserved. This is the sibling of that decision.
 //!
 //! ```text
-//! ESC ] 1440 ; frame ; begin ; aid=<session> ST
+//! ESC ] 44402 ; frame ; begin ; aid=<session> ST
 //! ------------------------------[ cargo test --lib ]---
-//! ESC ] 1440 ; frame ; end ; aid=<session> ST
+//! ESC ] 44402 ; frame ; end ; aid=<session> ST
 //! ```
 //!
 //! **Verb first, like hexe's.** `frame` is the only one today; a later `fold` or `title` is another
@@ -95,9 +95,7 @@ pub fn stamp() -> String {
 
 /// The OSC number the marks are written with.
 ///
-/// `$OSLO_TRANSCRIPT_OSC` first, so a terminal that has claimed 1440 for something else can be
-/// worked around without editing a config — the same escape hatch hexe gives its palette number.
-/// Then the setting, then 1440.
+/// `$OSLO_TRANSCRIPT_OSC` first, then the setting, then `44402`.
 pub fn osc() -> u32 {
     if let Ok(text) = std::env::var("OSLO_TRANSCRIPT_OSC")
         && let Ok(number) = text.trim().parse::<u32>()
@@ -112,19 +110,32 @@ pub fn osc() -> u32 {
     }
 }
 
-/// Adjacent to `OSC 133`, whose region a transcript sits inside, and clear of hexe's `44100`.
-pub const DEFAULT_OSC: u32 = 1440;
+/// Aligned with term's `444xx` shell/metadata OSC block (`44400` status, `44401` events).
+pub const DEFAULT_OSC: u32 = 44402;
 
-/// Whether a number may be used for this.
-///
-/// **The reserved list is short and it is about breakage, not taste.** Claiming a number a terminal
-/// already acts on does not add a mark — it takes away whatever that number did, and the failures
-/// are silent and far from the config line that caused them: `0` stops titles, `7` stops the
-/// working directory a mux reads, `133` stops the very marks this sits beside.
+/// Whether a number may be used for transcript frame marks.
 fn usable(code: u32) -> bool {
     !matches!(
         code,
-        0..=2 | 4 | 5 | 7 | 9 | 99 | 104 | 105 | 133 | 777 | 1337
+        0..=2
+            | 4
+            | 5
+            | 7
+            | 9
+            | 99
+            | 104
+            | 105
+            | 133
+            | 777
+            | 1337
+            | 44000
+            | 44001
+            | 44100..=44103
+            | 44200..=44205
+            | 44300
+            | 44400
+            | 44401
+            | 44500..=44503
     )
 }
 

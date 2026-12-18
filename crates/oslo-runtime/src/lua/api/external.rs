@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 
 #[path = "external/strip.rs"]
 mod strip;
-use strip::{absorb, playing};
+use strip::{absorb, playing, publish_cached_meta};
 
 /// What a config asked for.
 pub struct Spec {
@@ -299,7 +299,8 @@ fn note_deadline(key: &str, in_time: bool) {
 ///
 /// `None` when it could not be run at all, so the caller falls back to a prompt of its own rather
 /// than drawing an empty line.
-pub fn render(spec: &Spec, ctx: &Context) -> Option<String> {
+/// Run the tool for prompt `slot` and publish any `layer`/`pills` metadata.
+pub fn render_slot(slot: &str, spec: &Spec, ctx: &Context) -> Option<String> {
     // **Keyed on the spec, not on the arguments it was filled with.**
     //
     // This is what makes `async` usable. The promise is "whatever it said last time, now" — but
@@ -330,12 +331,13 @@ pub fn render(spec: &Spec, ctx: &Context) -> Option<String> {
         .collect();
 
     if spec.frames.is_some()
-        && let Some(text) = playing(&key, &sig)
+        && let Some(text) = playing(slot, &key, &sig)
     {
         return Some(text);
     }
 
     if let Some(text) = unchanged(&key, &sig, spec.every) {
+        publish_cached_meta(slot, &key);
         return Some(text);
     }
     running_at(&key, sig.clone());
@@ -381,11 +383,25 @@ pub fn render(spec: &Spec, ctx: &Context) -> Option<String> {
         if known_slow(&key)
             && let Some(text) = previous
         {
-            let _ = spawn(spec.command.clone(), args, key, spec.frames, sig);
+            let _ = spawn(
+                slot.to_string(),
+                spec.command.clone(),
+                args,
+                key,
+                spec.frames,
+                sig,
+            );
             return Some(text);
         }
 
-        let ready = spawn(spec.command.clone(), args, key.clone(), spec.frames, sig);
+        let ready = spawn(
+            slot.to_string(),
+            spec.command.clone(),
+            args,
+            key.clone(),
+            spec.frames,
+            sig,
+        );
         // **With nothing to fall back to, the deadline is not worth keeping.**
         //
         // Answering `None` makes the caller draw oslo's *own* prompt instead — a different prompt
@@ -417,13 +433,14 @@ pub fn render(spec: &Spec, ctx: &Context) -> Option<String> {
     }
 
     match run(&spec.command, &args, spec.timeout) {
-        Some(out) => Some(absorb(&key, out, spec.frames, sig)),
+        Some(out) => Some(absorb(slot, &key, out, spec.frames, sig)),
         // It overran or failed. The last good answer beats a blank prompt, and beats waiting.
         None => remembered(&key),
     }
 }
 
 fn spawn(
+    slot: String,
     command: String,
     args: Vec<String>,
     key: String,
@@ -435,7 +452,7 @@ fn spawn(
     std::thread::spawn(move || {
         let previous = remembered(&key);
         let out = run(&command, &args, Duration::from_secs(10))
-            .map(|raw| absorb(&key, raw, horizon, sig));
+            .map(|raw| absorb(&slot, &key, raw, horizon, sig));
         if let Some(fresh) = out.clone() {
             let changed = previous.as_deref() != Some(fresh.as_str());
             // **An answer that arrives after the prompt was drawn still gets shown.**
@@ -450,7 +467,11 @@ fn spawn(
             // inputs moved, so the fresh text lands on screen as soon as it exists. Only when it
             // differs, or a stable prompt would repaint itself forever.
             if changed {
-                oslo_ui::prompt::invalidate();
+                if horizon.is_some() {
+                    oslo_ui::prompt::redraw_frame();
+                } else {
+                    oslo_ui::prompt::invalidate();
+                }
             }
         }
         // After the cache and the generation, so a waiter that wakes on this sees both.

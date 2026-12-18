@@ -44,6 +44,7 @@ fn request(id: &str, query_background: bool) -> Vec<u8> {
     }
     out.extend_from_slice(b"\x1b[?u\x1b[?2026$p");
     out.extend_from_slice(format!("\x1b]99;i={id}:p=?;\x1b\\").as_bytes());
+    out.extend_from_slice(b"\x1b]44000;ask\x1b\\\x1b]44200;ask\x1b\\");
     out.extend_from_slice(b"\x1b[c");
     out
 }
@@ -61,10 +62,16 @@ fn classify(bytes: &[u8], id: &str) -> ReplyMatch {
 fn classify_osc(bytes: &[u8], id: &str) -> ReplyMatch {
     let osc11 = b"\x1b]11;rgb:";
     let osc99 = format!("\x1b]99;i={id}");
+    let osc44000 = b"\x1b]44000;have;";
+    let osc44200 = b"\x1b]44200;have;";
     let accepted = osc11.starts_with(bytes)
         || osc99.as_bytes().starts_with(bytes)
+        || osc44000.starts_with(bytes)
+        || osc44200.starts_with(bytes)
         || bytes.starts_with(osc11)
-        || bytes.starts_with(osc99.as_bytes());
+        || bytes.starts_with(osc99.as_bytes())
+        || bytes.starts_with(osc44000)
+        || bytes.starts_with(osc44200);
     if !accepted {
         return ReplyMatch::Reject;
     }
@@ -120,6 +127,7 @@ fn select(replies: &[Vec<u8>], id: &str) -> (Option<Background>, Verified) {
         } else if let Some(unfocused) = osc99_support(reply, id) {
             verified.osc99_notifications = true;
             verified.osc99_unfocused = unfocused;
+        } else if parse_osc44000(reply, &mut verified) || parse_osc44200(reply, &mut verified) {
         }
     }
     verified.synchronized_output = sync == Some(true) && !sync_contradiction;
@@ -177,6 +185,46 @@ fn osc99_support(reply: &[u8], id: &str) -> Option<bool> {
     let title = payloads.split(',').any(|value| value == "title");
     let body = payloads.split(',').any(|value| value == "body");
     (title && body).then(|| occasions.split(',').any(|occasion| occasion == "unfocused"))
+}
+
+fn osc_payload<'a>(reply: &'a [u8], prefix: &str) -> Option<&'a str> {
+    let text = std::str::from_utf8(reply).ok()?;
+    let rest = text.strip_prefix(prefix)?;
+    rest.strip_suffix('\u{7}')
+        .or_else(|| rest.strip_suffix("\x1b\\"))
+}
+
+fn parse_osc44000(reply: &[u8], verified: &mut Verified) -> bool {
+    let Some(body) = osc_payload(reply, "\x1b]44000;have;") else {
+        return false;
+    };
+    for item in body.split([',', ';']) {
+        let Some((code, ver)) = item.trim().split_once(':') else {
+            continue;
+        };
+        if ver.trim().parse::<u32>().is_ok_and(|v| v >= 1) {
+            match code.trim() {
+                "44200" => verified.ext_layers_44200 = true,
+                "44300" => verified.ext_canvas_44300 = true,
+                "44205" => verified.ext_layer_shaders_44205 = true,
+                _ => {}
+            }
+        }
+    }
+    true
+}
+
+fn parse_osc44200(reply: &[u8], verified: &mut Verified) -> bool {
+    let Some(body) = osc_payload(reply, "\x1b]44200;have;") else {
+        return false;
+    };
+    verified.ext_layers_44200 = true;
+    for token in body.split([',', ';']) {
+        if token.trim() == "cur" {
+            verified.ext_layer_cur_anchor = true;
+        }
+    }
+    true
 }
 
 #[cfg(test)]
@@ -344,6 +392,24 @@ mod tests {
             oversized
                 .into_iter()
                 .all(|byte| broker.push(byte).is_none())
+        );
+    }
+
+    #[test]
+    fn ext_osc_44000_and_44200_replies_enable_layer_capabilities() {
+        let replies = vec![
+            b"\x1b]44000;have;44200:1,44300:1,44205:1\x1b\\".to_vec(),
+            b"\x1b]44200;have;1,panel-blur,cur,panel-grad\x1b\\".to_vec(),
+            b"\x1b[?62;4c".to_vec(),
+        ];
+        let (_, verified) = select(&replies, "oslo-test");
+        assert!(verified.ext_layers_44200);
+        assert!(verified.ext_layer_cur_anchor);
+        assert!(verified.ext_canvas_44300);
+        assert!(verified.ext_layer_shaders_44205);
+        assert_eq!(
+            classify(b"\x1b]44200;have;1,cur\x1b\\", "id"),
+            ReplyMatch::Complete
         );
     }
 }

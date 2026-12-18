@@ -378,7 +378,7 @@ impl LuaEngine {
         }
         // A prompt produced by another program — starship, hexe, anything that prints one.
         if let Some(spec) = crate::lua::api::external::spec_of(&value) {
-            return crate::lua::api::external::render(&spec, ctx);
+            return crate::lua::api::external::render_slot(key, &spec, ctx);
         }
         // **The facts go in as the argument.** A segment list and an external prompt were handed
         // the context above; a plain function was called with nothing, so `oslo.prompt.left =

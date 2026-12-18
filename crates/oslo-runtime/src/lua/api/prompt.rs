@@ -43,6 +43,7 @@ pub(crate) const TRANSIENT: &str = "prompt.transient";
 ///
 /// Called with `command` set while a command is in flight and `nil` at a prompt.
 pub(crate) const TITLE: &str = "prompt.title";
+pub(crate) const LAYER: &str = "prompt.layer";
 
 /// Add `oslo.prompt`, `oslo.git` and `oslo.path.shorten`.
 pub fn install(oslo: &mut Table, _ui: &mut Table, registry: &Registry) {
@@ -91,18 +92,27 @@ fn build(registry: &Registry) -> Value {
             };
             let Some(key) = key_for(field) else {
                 return Err(LuaError::new(format!(
-                    "oslo.prompt.{field} is not a prompt; the prompts are left, right and \
-                     continuation, transient, title"
+                    "oslo.prompt.{field} is not a prompt; the prompts are left, right, \
+                     continuation, transient, title and layer"
                 )));
             };
             match args.get(2) {
                 Some(value) if !matches!(value, Value::Nil) => {
+                    if key == LAYER {
+                        apply_layer_config(value);
+                    }
                     for_write
                         .borrow_mut()
                         .insert(key.to_string(), value.clone());
                 }
                 // Assigning nil removes it, and the shell goes back to its own prompt.
                 _ => {
+                    if key == LAYER {
+                        oslo_ui::prompt::layer::set_config(
+                            oslo_ui::prompt::layer::PromptLayerMode::Auto,
+                            None,
+                        );
+                    }
                     for_write.borrow_mut().remove(key);
                 }
             }
@@ -122,7 +132,73 @@ fn key_for(field: &str) -> Option<&'static str> {
         "continuation" => Some(CONTINUATION),
         "transient" => Some(TRANSIENT),
         "title" => Some(TITLE),
+        "layer" => Some(LAYER),
         _ => None,
+    }
+}
+
+fn apply_layer_config(value: &Value) {
+    use oslo_ui::prompt::layer::{PromptLayerChrome, PromptLayerMode, set_config};
+    match value {
+        Value::Bool(false) => set_config(PromptLayerMode::Off, None),
+        Value::Bool(true) => set_config(PromptLayerMode::On, None),
+        Value::Str(s) => {
+            let mode = match s.as_ref() {
+                "off" => PromptLayerMode::Off,
+                "on" => PromptLayerMode::On,
+                _ => PromptLayerMode::Auto,
+            };
+            set_config(mode, None);
+        }
+        Value::Table(t) => {
+            let t = t.borrow();
+            let mode = match t.get_str("mode") {
+                Value::Str(s) if s.as_ref() == "off" => PromptLayerMode::Off,
+                Value::Str(s) if s.as_ref() == "on" => PromptLayerMode::On,
+                _ => PromptLayerMode::Auto,
+            };
+            let str_of = |k: &str| match t.get_str(k) {
+                Value::Str(s) => s.to_string(),
+                _ => String::new(),
+            };
+            let u8_of = |k: &str| match t.get_str(k) {
+                Value::Number(n) => n.as_int().map(|v| v.clamp(0, 255) as u8),
+                _ => None,
+            };
+            let i8_of = |k: &str| match t.get_str(k) {
+                Value::Number(n) => n.as_int().map(|v| v.clamp(-128, 127) as i8),
+                _ => None,
+            };
+            let i16_of = |k: &str| match t.get_str(k) {
+                Value::Number(n) => n.as_int().map(|v| v.clamp(-32768, 32767) as i16),
+                _ => None,
+            };
+            let chrome = PromptLayerChrome {
+                enabled: !matches!(t.get_str("enabled"), Value::Bool(false)),
+                mode: str_of("layer_mode"),
+                width: str_of("width"),
+                z: i16_of("z"),
+                panel_bg: str_of("panel_bg"),
+                panel_bg2: str_of("panel_bg2"),
+                panel_grad: str_of("panel_grad"),
+                panel_a: u8_of("panel_a"),
+                backdrop_blur: u8_of("backdrop_blur"),
+                border: str_of("border"),
+                border_a: u8_of("border_a"),
+                border_w: u8_of("border_w"),
+                radius: u8_of("radius"),
+                pad_x: u8_of("pad_x"),
+                pad_y: u8_of("pad_y"),
+                shadow: str_of("shadow"),
+                shadow_a: u8_of("shadow_a"),
+                shadow_x: i8_of("shadow_x"),
+                shadow_y: i8_of("shadow_y"),
+                shadow_blur: u8_of("shadow_blur"),
+                shader: str_of("shader"),
+            };
+            set_config(mode, Some(chrome));
+        }
+        _ => {}
     }
 }
 

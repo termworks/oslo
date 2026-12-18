@@ -19,6 +19,18 @@ pub fn enabled() -> bool {
         return !matches!(val.as_str(), "" | "0" | "false" | "off" | "no");
     }
     std::env::var_os("HEXE_EVENTS").is_some_and(|v| !v.is_empty())
+        || std::env::var("TERM_EXT_OSC")
+            .ok()
+            .is_some_and(|spec| term_ext_osc_has(&spec, "44401"))
+}
+
+pub(crate) fn term_ext_osc_has(spec: &str, code: &str) -> bool {
+    spec.split(',').any(|entry| {
+        entry
+            .trim()
+            .split_once(':')
+            .is_some_and(|(k, v)| k.trim() == code && !v.trim().is_empty())
+    })
 }
 
 /// Hint about what triggered the edit before comparing buffer snapshots.

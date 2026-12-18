@@ -140,31 +140,31 @@ cannot do from `OSC 133` alone is tell the *frame* apart from the prompt, which 
 everything **except** the header needs. So the block is wrapped:
 
 ```
-ESC ] 133  ; A                              prompt start
-ESC ] 133  ; B                              input start
-ESC ] 1440 ; frame ; begin ; aid=<session>
+ESC ] 133   ; A                              prompt start
+ESC ] 133   ; B                              input start
+ESC ] 44402 ; frame ; begin ; aid=<session>
 - - - - - - - - - - - - - - - - - - - -
 cargo test --lib
 - - - - - - - - - - - - - - - - - - - -
-ESC ] 1440 ; frame ; end ; aid=<session>
-ESC ] 133  ; C                              output start
+ESC ] 44402 ; frame ; end ; aid=<session>
+ESC ] 133   ; C                              output start
 running 795 tests
-ESC ] 133  ; D ; 0                          command end, with status
+ESC ] 133   ; D ; 0                          command end, with status
 ```
 
 Fold from `frame;end` to `133;D` and the header stays.
 
 **Its own number, not a key inside `OSC 133`.** That vocabulary is shared with every other shell, and
-a key oslo invented there is one those shells' terminals have to guess at. 1440 is adjacent to 133
-and clear of hexe's 44100, which made the same call for its palette protocol and reserved 133 for
-exactly this reason.
+a key oslo invented there is one those shells' terminals have to guess at. `44402` lives in the shared
+`444xx` shell/metadata OSC block alongside `44400` (lifecycle status) and `44401` (semantic events),
+clear of `44100` (palette namespaces) and `133`.
 
 The verb comes first — `frame` is the only one today, so a later `fold` or `title` is another verb
 rather than another number, and a terminal that does not know a verb ignores the sequence whole,
 which is what every terminal already does with an OSC it has never heard of.
 
 Change the number with `oslo.transcript.osc`, or with `$OSLO_TRANSCRIPT_OSC` for a terminal that has
-claimed 1440 for something else without editing a config. A number a terminal already acts on — `0`,
+claimed `44402` for something else without editing a config. A number a terminal already acts on — `0`,
 `7`, `133`, `1337` and the rest — is refused and the default used instead: claiming one does not add
 a mark, it takes away whatever that number did, silently and far from the line that caused it.
 
