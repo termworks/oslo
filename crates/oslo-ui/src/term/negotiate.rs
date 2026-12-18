@@ -53,7 +53,7 @@ fn request(id: &str, query_background: bool) -> Vec<u8> {
     }
     out.extend_from_slice(b"\x1b[?u\x1b[?2026$p");
     out.extend_from_slice(format!("\x1b]99;i={id}:p=?;\x1b\\").as_bytes());
-    out.extend_from_slice(b"\x1b]44000;ask\x1b\\\x1b]44200;ask\x1b\\");
+    out.extend_from_slice(b"\x1b]44000;ask\x1b\\\x1b]44200;ask\x1b\\\x1b]44600;ask\x1b\\");
     out.extend_from_slice(b"\x1b[c");
     out
 }
@@ -73,14 +73,17 @@ fn classify_osc(bytes: &[u8], id: &str) -> ReplyMatch {
     let osc99 = format!("\x1b]99;i={id}");
     let osc44000 = b"\x1b]44000;have;";
     let osc44200 = b"\x1b]44200;have;";
+    let osc44600 = b"\x1b]44600;have;";
     let accepted = osc11.starts_with(bytes)
         || osc99.as_bytes().starts_with(bytes)
         || osc44000.starts_with(bytes)
         || osc44200.starts_with(bytes)
+        || osc44600.starts_with(bytes)
         || bytes.starts_with(osc11)
         || bytes.starts_with(osc99.as_bytes())
         || bytes.starts_with(osc44000)
-        || bytes.starts_with(osc44200);
+        || bytes.starts_with(osc44200)
+        || bytes.starts_with(osc44600);
     if !accepted {
         return ReplyMatch::Reject;
     }
@@ -136,7 +139,10 @@ fn select(replies: &[Vec<u8>], id: &str) -> (Option<Background>, Verified) {
         } else if let Some(unfocused) = osc99_support(reply, id) {
             verified.osc99_notifications = true;
             verified.osc99_unfocused = unfocused;
-        } else if parse_osc44000(reply, &mut verified) || parse_osc44200(reply, &mut verified) {
+        } else if parse_osc44000(reply, &mut verified)
+            || parse_osc44200(reply, &mut verified)
+            || parse_osc44600(reply, &mut verified)
+        {
         }
     }
     verified.synchronized_output = sync == Some(true) && !sync_contradiction;
@@ -216,6 +222,7 @@ fn parse_osc44000(reply: &[u8], verified: &mut Verified) -> bool {
                 "44200" => verified.ext_layers_44200 = true,
                 "44300" => verified.ext_canvas_44300 = true,
                 "44205" => verified.ext_layer_shaders_44205 = true,
+                "44600" => verified.ext_uikit_44600 = true,
                 _ => {}
             }
         }
@@ -233,6 +240,14 @@ fn parse_osc44200(reply: &[u8], verified: &mut Verified) -> bool {
             verified.ext_layer_cur_anchor = true;
         }
     }
+    true
+}
+
+fn parse_osc44600(reply: &[u8], verified: &mut Verified) -> bool {
+    if osc_payload(reply, "\x1b]44600;have;").is_none() {
+        return false;
+    }
+    verified.ext_uikit_44600 = true;
     true
 }
 

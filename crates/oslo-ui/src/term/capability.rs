@@ -87,6 +87,7 @@ pub struct Capabilities {
     pub ext_layer_cur_anchor: bool,
     pub ext_canvas_44300: bool,
     pub ext_layer_shaders_44205: bool,
+    pub ext_uikit_44600: bool,
     pub origins: Origins,
     sync_override: SyncOverride,
 }
@@ -113,6 +114,7 @@ impl Capabilities {
             ext_layer_cur_anchor: false,
             ext_canvas_44300: false,
             ext_layer_shaders_44205: false,
+            ext_uikit_44600: false,
             origins: Origins::disabled(),
             sync_override: SyncOverride::Off,
         }
@@ -140,6 +142,7 @@ impl Capabilities {
             ext_layer_cur_anchor: false,
             ext_canvas_44300: false,
             ext_layer_shaders_44205: false,
+            ext_uikit_44600: false,
             origins: Origins {
                 semantic: Origin::Portable,
                 bracketed_paste: Origin::Portable,
@@ -236,6 +239,7 @@ impl Capabilities {
         self.ext_layer_cur_anchor |= verified.ext_layer_cur_anchor;
         self.ext_canvas_44300 |= verified.ext_canvas_44300;
         self.ext_layer_shaders_44205 |= verified.ext_layer_shaders_44205;
+        self.ext_uikit_44600 |= verified.ext_uikit_44600;
         self
     }
 
@@ -260,6 +264,7 @@ impl Capabilities {
                 }
                 "44300" => self.ext_canvas_44300 = true,
                 "44205" => self.ext_layer_shaders_44205 = true,
+                "44600" => self.ext_uikit_44600 = true,
                 _ => {}
             }
         }
@@ -277,6 +282,9 @@ impl Capabilities {
         }
         if self.ext_layer_shaders_44205 {
             out.push_str(",44205:1");
+        }
+        if self.ext_uikit_44600 {
+            out.push_str(",44600:1");
         }
         Some(out)
     }
@@ -311,6 +319,9 @@ impl Capabilities {
         if self.ext_layer_shaders_44205 && !raw.split(',').any(|e| e.trim().starts_with("44205:")) {
             out.push_str(",44205:1");
         }
+        if self.ext_uikit_44600 && !raw.split(',').any(|e| e.trim().starts_with("44600:")) {
+            out.push_str(",44600:1");
+        }
         Some(out)
     }
 
@@ -336,6 +347,7 @@ impl Capabilities {
             ext_layer_cur_anchor: self.ext_layer_cur_anchor,
             ext_canvas_44300: self.ext_canvas_44300,
             ext_layer_shaders_44205: self.ext_layer_shaders_44205,
+            ext_uikit_44600: self.ext_uikit_44600,
             origins: self.origins,
         }
     }
@@ -363,6 +375,7 @@ pub struct Verified {
     pub ext_layer_cur_anchor: bool,
     pub ext_canvas_44300: bool,
     pub ext_layer_shaders_44205: bool,
+    pub ext_uikit_44600: bool,
 }
 
 /// Read-only view used by tests and future diagnostics.
@@ -387,6 +400,7 @@ pub struct Summary {
     pub ext_layer_cur_anchor: bool,
     pub ext_canvas_44300: bool,
     pub ext_layer_shaders_44205: bool,
+    pub ext_uikit_44600: bool,
     pub origins: Origins,
 }
 
@@ -463,6 +477,7 @@ pub fn sync_ext_osc_from_env() -> bool {
     updated.ext_layer_cur_anchor = false;
     updated.ext_canvas_44300 = false;
     updated.ext_layer_shaders_44205 = false;
+    updated.ext_uikit_44600 = false;
     let updated = updated.with_ext_osc(std::env::var("TERM_EXT_OSC").ok().as_deref());
     if updated == current {
         return false;
