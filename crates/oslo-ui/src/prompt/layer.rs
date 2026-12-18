@@ -314,21 +314,22 @@ impl PromptLayerEmitter {
                 focused,
                 caps.ext_uikit_44600,
             );
-            if cfg != self.last_left_cfg {
+            let cfg_changed = cfg != self.last_left_cfg;
+            if cfg_changed {
                 if focus_changed {
                     let _ = write!(out, "\x1b]44200;cfg;{cfg};dur=120ms;ease=ease-out\x1b\\");
                 } else {
                     let _ = write!(out, "\x1b]44200;cfg;{cfg}\x1b\\");
                 }
-                if caps.ext_uikit_44600 {
-                    let st = if focused { "focused" } else { "unfocused" };
-                    let _ = write!(
-                        out,
-                        "\x1b]44600;set;id=oslo.prompt;role=prompt;layer=oslo.prompt;z={z};state={st}\x1b\\"
-                    );
-                    self.left_uikit = true;
-                }
                 self.last_left_cfg = cfg;
+            }
+            if caps.ext_uikit_44600 && (cfg_changed || focus_changed || !self.left_uikit) {
+                let st = if focused { "focused" } else { "unfocused" };
+                let _ = write!(
+                    out,
+                    "\x1b]44600;set;id=oslo.prompt;role=prompt;layer=oslo.prompt;z={z};state={st}\x1b\\"
+                );
+                self.left_uikit = true;
             }
             if caps.ext_layer_shaders_44205 && chrome.shader != self.last_left_shader {
                 if chrome.shader.is_empty() {
@@ -382,17 +383,18 @@ impl PromptLayerEmitter {
                 focused,
                 caps.ext_uikit_44600,
             );
-            if cfg != self.last_right_cfg {
+            let cfg_changed = cfg != self.last_right_cfg;
+            if cfg_changed {
                 let _ = write!(out, "\x1b]44200;cfg;{cfg}\x1b\\");
-                if caps.ext_uikit_44600 {
-                    let st = if focused { "focused" } else { "unfocused" };
-                    let _ = write!(
-                        out,
-                        "\x1b]44600;set;id=oslo.prompt.right;role=prompt_right;layer=oslo.prompt.right;z={z};state={st}\x1b\\"
-                    );
-                    self.right_uikit = true;
-                }
                 self.last_right_cfg = cfg;
+            }
+            if caps.ext_uikit_44600 && (cfg_changed || focus_changed || !self.right_uikit) {
+                let st = if focused { "focused" } else { "unfocused" };
+                let _ = write!(
+                    out,
+                    "\x1b]44600;set;id=oslo.prompt.right;role=prompt_right;layer=oslo.prompt.right;z={z};state={st}\x1b\\"
+                );
+                self.right_uikit = true;
             }
             if right_text != self.last_right_text {
                 let _ = write!(
