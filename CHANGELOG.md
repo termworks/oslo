@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.10.11] - 2026-12-18
+
+### <!-- 1 -->🐛 Bug Fixes
+
+- Strip legacy 44200 chrome on 44600
+
 ## [0.10.10] - 2026-12-18
 
 ### <!-- 0 -->⛰️  Features
