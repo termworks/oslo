@@ -212,6 +212,8 @@ pub fn right_overlay_active() -> bool {
 pub struct PromptLayerEmitter {
     left_active: bool,
     right_active: bool,
+    left_uikit: bool,
+    right_uikit: bool,
     cached_slot_gen: u64,
     cached_left: Option<(PromptLayerChrome, Vec<PromptPillChrome>)>,
     cached_right: Option<(PromptLayerChrome, Vec<PromptPillChrome>)>,
@@ -317,6 +319,14 @@ impl PromptLayerEmitter {
                 } else {
                     let _ = write!(out, "\x1b]44200;cfg;{cfg}\x1b\\");
                 }
+                if caps.ext_uikit_44600 {
+                    let st = if focused { "focused" } else { "unfocused" };
+                    let _ = write!(
+                        out,
+                        "\x1b]44600;set;id=oslo.prompt;role=prompt;layer=oslo.prompt;z={z};state={st}\x1b\\"
+                    );
+                    self.left_uikit = true;
+                }
                 self.last_left_cfg = cfg;
             }
             if caps.ext_layer_shaders_44205 && chrome.shader != self.last_left_shader {
@@ -372,6 +382,14 @@ impl PromptLayerEmitter {
             );
             if cfg != self.last_right_cfg {
                 let _ = write!(out, "\x1b]44200;cfg;{cfg}\x1b\\");
+                if caps.ext_uikit_44600 {
+                    let st = if focused { "focused" } else { "unfocused" };
+                    let _ = write!(
+                        out,
+                        "\x1b]44600;set;id=oslo.prompt.right;role=prompt_right;layer=oslo.prompt.right;z={z};state={st}\x1b\\"
+                    );
+                    self.right_uikit = true;
+                }
                 self.last_right_cfg = cfg;
             }
             if right_text != self.last_right_text {
@@ -405,6 +423,10 @@ impl PromptLayerEmitter {
         for i in 0..self.last_left_pill_count {
             let _ = write!(out, "\x1b]44300;del;id=op_{i}\x1b\\");
         }
+        if self.left_uikit {
+            out.push_str("\x1b]44600;del;id=oslo.prompt\x1b\\");
+            self.left_uikit = false;
+        }
         out.push_str("\x1b]44200;free;layer=oslo.prompt\x1b\\");
         self.left_active = false;
         self.last_left_cfg.clear();
@@ -414,6 +436,10 @@ impl PromptLayerEmitter {
     }
 
     fn free_right(&mut self, out: &mut String) {
+        if self.right_uikit {
+            out.push_str("\x1b]44600;del;id=oslo.prompt.right\x1b\\");
+            self.right_uikit = false;
+        }
         out.push_str("\x1b]44200;free;layer=oslo.prompt.right\x1b\\");
         self.right_active = false;
         self.last_right_cfg.clear();

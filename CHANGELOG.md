@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.10.10] - 2026-12-18
+
+### <!-- 0 -->⛰️  Features
+
+- Detect and emit OSC 44600 prompt roles
+
 ## [0.10.9] - 2026-12-18
 
 ### <!-- 0 -->⛰️  Features
