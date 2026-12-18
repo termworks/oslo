@@ -107,3 +107,29 @@ fn emits_attached_pills_and_overlay_right_prompt() {
     assert!(freed.contains("\x1b]44200;free;layer=oslo.prompt\x1b\\"));
     assert!(freed.contains("\x1b]44200;free;layer=oslo.prompt.right\x1b\\"));
 }
+
+#[test]
+fn uikit_focus_transition_updates_prompt_states() {
+    let mut emitter = PromptLayerEmitter::new();
+    let caps = Capabilities::portable().with_ext_osc(Some("44200:1,44600:1"));
+    let left = (sample_chrome(), vec![]);
+    let mut right_chrome = sample_chrome();
+    right_chrome.mode = "overlay".into();
+    let right = (right_chrome, vec![]);
+    let placed = Placed {
+        text: String::new(),
+        rows: 1,
+        cursor_row: 0,
+        cursor_col: 8,
+    };
+    let f1 = emitter.sync_with_resolved(&caps, &placed, 80, 0, 8, "12:34", true, Some(&left), Some(&right));
+    assert!(f1.contains("44600;set;id=oslo.prompt;role=prompt;layer=oslo.prompt;z=-15;state=focused"));
+    assert!(f1.contains("44600;set;id=oslo.prompt.right;role=prompt_right;layer=oslo.prompt.right;z=15;state=focused"));
+
+    let f2 = emitter.sync_with_resolved(&caps, &placed, 80, 0, 8, "12:34", false, Some(&left), Some(&right));
+    assert!(f2.contains("44600;set;id=oslo.prompt;role=prompt;layer=oslo.prompt;z=-15;state=unfocused"));
+    assert!(f2.contains("44600;set;id=oslo.prompt.right;role=prompt_right;layer=oslo.prompt.right;z=15;state=unfocused"));
+
+    let f3 = emitter.sync_with_resolved(&caps, &placed, 80, 0, 8, "12:34", false, Some(&left), Some(&right));
+    assert!(f3.is_empty());
+}
