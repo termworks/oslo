@@ -47,7 +47,16 @@ pub(super) fn refresh(env: &Arc<Mutex<Environment>>, held: &mut Held) -> bool {
     };
     held.path = path;
     held.stamp = Some(stamp);
-    apply(&mut guard, &contents)
+    let (changed, ext_osc_changed) = apply(&mut guard, &contents);
+    drop(guard);
+    if ext_osc_changed {
+        let caps_changed = oslo_ui::term::capability::sync_ext_osc_from_env();
+        crate::lua::api::external::clear_cache();
+        if caps_changed {
+            oslo_ui::prompt::invalidate();
+        }
+    }
+    changed
 }
 
 fn file_stamp(path: &Path) -> Option<(u64, u64, i64, i64)> {
@@ -66,17 +75,22 @@ fn is_valid_key(key: &str) -> bool {
     bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-fn apply(env: &mut Environment, contents: &str) -> bool {
+fn apply(env: &mut Environment, contents: &str) -> (bool, bool) {
     let mut changed = false;
+    let mut ext_osc_changed = false;
     for raw_line in contents.lines() {
         let line = raw_line.trim_end_matches('\r');
         if line.is_empty() {
             continue;
         }
         if let Some(key) = line.strip_prefix('!') {
-            if is_valid_key(key) && env.get_var(key).is_some() {
+            if is_valid_key(key) && (env.get_var(key).is_some() || std::env::var_os(key).is_some())
+            {
                 env.unset_var(key);
                 changed = true;
+                if key == "TERM_EXT_OSC" {
+                    ext_osc_changed = true;
+                }
             }
             continue;
         }
@@ -88,10 +102,13 @@ fn apply(env: &mut Environment, contents: &str) -> bool {
             if !same {
                 env.set_var(key, val, true);
                 changed = true;
+                if key == "TERM_EXT_OSC" {
+                    ext_osc_changed = true;
+                }
             }
         }
     }
-    changed
+    (changed, ext_osc_changed)
 }
 
 #[cfg(test)]
@@ -208,5 +225,40 @@ mod tests {
             .unwrap()
             .set_var("HEXE_CLIENT_ENV", &missing.to_string_lossy(), true);
         assert!(!refresh(&env, &mut held));
+    }
+
+    #[test]
+    fn refresh_toggles_osc44200_capabilities_on_term_ext_osc_change() {
+        let path = unique_path("ext-osc");
+        let path_str = path.to_string_lossy().into_owned();
+        write_atomic(
+            &path,
+            "TERM_EXT_OSC=44000:1,44200:1,44300:1,44205:1\nWAYLAND_DISPLAY=wayland-7\n",
+        );
+
+        let env = Arc::new(Mutex::new(Environment::new()));
+        env.lock()
+            .unwrap()
+            .set_var("HEXE_CLIENT_ENV", &path_str, true);
+
+        let mut held = install(&env);
+        assert!(oslo_ui::term::capability::snapshot().ext_layers_44200);
+        assert!(oslo_ui::term::capability::snapshot().ext_canvas_44300);
+        assert!(oslo_ui::term::capability::snapshot().ext_layer_shaders_44205);
+
+        write_atomic(
+            &path,
+            "TERM_EXT_OSC=44000:1,44100:1,44101:1,44102:1,44400:1,44401:1\nWAYLAND_DISPLAY=wayland-9\n",
+        );
+        assert!(refresh(&env, &mut held));
+        assert!(!oslo_ui::term::capability::snapshot().ext_layers_44200);
+        assert!(!oslo_ui::term::capability::snapshot().ext_canvas_44300);
+        assert!(!oslo_ui::term::capability::snapshot().ext_layer_shaders_44205);
+        assert_eq!(
+            env.lock().unwrap().get_var("WAYLAND_DISPLAY"),
+            Some("wayland-9")
+        );
+
+        let _ = std::fs::remove_file(&path);
     }
 }

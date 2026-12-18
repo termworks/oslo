@@ -17,7 +17,6 @@
 //! Anything that is not a filmstrip is the prompt itself, exactly as before — see [`absorb`].
 //! starship and hexe print a prompt and always will.
 
-use super::remember;
 use oslo_ui::prompt::layer::{PromptLayerChrome, PromptPillChrome, PromptSlotMeta};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -300,9 +299,36 @@ pub(super) fn absorb(
     out
 }
 
+fn cache() -> &'static Mutex<HashMap<String, String>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub(super) fn remembered(key: &str) -> Option<String> {
+    cache().lock().ok()?.get(key).cloned()
+}
+
+pub(super) fn remember(key: &str, value: String) {
+    if let Ok(mut c) = cache().lock() {
+        c.insert(key.to_string(), value);
+    }
+}
+
 pub(super) fn strips() -> &'static Mutex<HashMap<String, Strip>> {
     static STRIPS: OnceLock<Mutex<HashMap<String, Strip>>> = OnceLock::new();
     STRIPS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub(super) fn clear_strip_and_meta() {
+    if let Ok(mut c) = cache().lock() {
+        c.clear();
+    }
+    if let Ok(mut held) = strips().lock() {
+        held.clear();
+    }
+    if let Ok(mut guard) = meta_cache().lock() {
+        guard.clear();
+    }
 }
 
 pub(super) fn playing(slot: &str, key: &str, sig: &[String]) -> Option<String> {
