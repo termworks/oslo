@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.10.12] - 2026-12-18
+
+### <!-- 1 -->🐛 Bug Fixes
+
+- Emit 44600 state on focus change
+
 ## [0.10.11] - 2026-12-18
 
 ### <!-- 1 -->🐛 Bug Fixes
