@@ -248,3 +248,11 @@ fn emits_edge_triggered_semantic_cmd_and_env_events() {
     });
     assert!(env_seq.contains("44401;event;env;{\"action\":\"context\",\"root\":false,\"ssh\":true,\"ssh_host\":\"srv\",\"prod\":true,\"nix\":true,\"label\":\"PROD SSH:srv\"}"));
 }
+
+#[test]
+fn detects_44401_in_term_ext_osc_spec() {
+    assert!(term_ext_osc_has("44000:1,44401:1,44500:1", "44401"));
+    assert!(!term_ext_osc_has("44000:1,144401:1,44400:1", "44401"));
+    assert!(!term_ext_osc_has("44401:", "44401"));
+    assert!(!term_ext_osc_has("", "44401"));
+}

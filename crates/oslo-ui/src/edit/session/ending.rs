@@ -118,6 +118,8 @@ pub(super) struct Leaving<'a> {
     pub assist: &'a mut dyn super::Assist,
     pub at_row: usize,
     pub synchronized: bool,
+    pub tracker: &'a mut super::Tracker,
+    pub layers: &'a mut crate::prompt::layer::PromptLayerEmitter,
 }
 
 /// Draw the last frame and answer what the read resolved to.
@@ -132,8 +134,19 @@ pub(super) struct Leaving<'a> {
 ///
 /// Ctrl-D keeps the bare ending: the shell is leaving, and a transcript row is a record of a
 /// command that is now never going to run.
-pub(super) fn leave(step: super::Step, session: &mut super::Session, at: Leaving<'_>) -> Outcome {
-    use super::Step;
+pub(super) fn leave(
+    step: super::Step,
+    session: &mut super::Session,
+    mut at: Leaving<'_>,
+) -> Outcome {
+    use super::{Pending, Step, Tracker};
+    if matches!(step, Step::Accept { .. }) {
+        let line_len = session.buffer.text().chars().count();
+        Tracker::emit_now(&mut at.out, &Pending::Accept { line_len });
+    } else if matches!(step, Step::Interrupted) {
+        Tracker::emit_now(&mut at.out, &Pending::Interrupt);
+    }
+    at.tracker.clear_semantic();
     let erase = matches!(step, Step::Accept { erase: true });
     if matches!(step, Step::Accept { .. }) {
         let shape = crate::vi::back_to_insert(session.vi.is_some());
@@ -166,7 +179,7 @@ pub(super) fn leave(step: super::Step, session: &mut super::Session, at: Leaving
     // replace the block is the case that has to *not* repaint — the screen already shows exactly
     // what the reader typed, and drawing it again put a second copy of the prompt underneath the
     // first. On a two-row prompt that is unmistakable: every Ctrl-C left another one behind.
-    let mut frame = String::new();
+    let mut frame = at.layers.clear_all();
     if replacement.is_some() || matches!(step, Step::Accept { .. }) {
         frame.push_str(&screen::redraw(
             at.at_row,

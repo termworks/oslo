@@ -7,21 +7,21 @@ use super::*;
 /// caused it. `7` is the working directory a mux reads; `133` is the marks this sits beside.
 #[test]
 fn a_reserved_number_is_never_used() {
-    for taken in [0, 1, 2, 4, 5, 7, 9, 99, 104, 105, 133, 777, 1337] {
+    for taken in [
+        0, 1, 2, 4, 5, 7, 9, 99, 104, 105, 133, 777, 1337, 44000, 44100, 44102, 44200, 44400,
+        44401, 44500,
+    ] {
         assert!(!usable(taken), "{taken} is somebody else's");
     }
-    for free in [DEFAULT_OSC, 1441, 2000] {
+    for free in [DEFAULT_OSC, 44900, 44999] {
         assert!(usable(free), "{free} is not claimed by anything");
     }
-    // hexe's palette protocol is 44100 and oslo must not sit on it, but nothing here reserves it:
-    // it is hexe's own number, not a terminal's, so a config on a machine without hexe may use it.
-    assert!(usable(44100));
 }
 
-/// The default is next door to `OSC 133`, whose region a transcript sits inside.
+/// The default lives in the shared `444xx` shell/metadata OSC block.
 #[test]
-fn the_default_is_next_to_the_marks_it_belongs_with() {
-    assert_eq!(DEFAULT_OSC, 1440);
+fn the_default_is_aligned_with_44xxx_block() {
+    assert_eq!(DEFAULT_OSC, 44402);
     assert!(usable(DEFAULT_OSC));
 }
 

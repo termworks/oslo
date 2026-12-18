@@ -39,10 +39,10 @@ wait 2.4
 
 clear
 
-# The block is a *terminal* record too. `ESC]1440;frame;begin` and `;end` wrap it, so a terminal can
+# The block is a *terminal* record too. `ESC]44402;frame;begin` and `;end` wrap it, so a terminal can
 # fold everything between the frame and `OSC 133;D` and keep the header — which is what the marks
 # were defined for. `cat -v` is the only way to see an escape that is doing its job.
-run printf 'ls\n' | oslo -i 2>/dev/null | cat -v | grep -o '1440;frame;[a-z]*' | head -2
+run printf 'ls\n' | oslo -i 2>/dev/null | cat -v | grep -o '44402;frame;[a-z]*' | head -2
 wait 4.0
 
 clear

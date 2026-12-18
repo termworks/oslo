@@ -1,0 +1,109 @@
+use super::*;
+
+fn caps_full() -> Capabilities {
+    Capabilities::portable().with_ext_osc(Some("44000:1,44200:1,44205:1,44300:1"))
+}
+
+fn sample_chrome() -> PromptLayerChrome {
+    PromptLayerChrome {
+        enabled: true,
+        panel_bg: "#1e1e2e".into(),
+        panel_a: Some(72),
+        backdrop_blur: Some(18),
+        border: "#89b4fa".into(),
+        border_a: Some(40),
+        border_w: Some(1),
+        radius: Some(10),
+        pad_x: Some(8),
+        pad_y: Some(3),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn emits_exact_cur_anchor_and_suppresses_unchanged_frames() {
+    let mut emitter = PromptLayerEmitter::new();
+    let caps = caps_full();
+    let left = (sample_chrome(), vec![]);
+    let placed1 = Placed {
+        text: String::new(),
+        rows: 2,
+        cursor_row: 1,
+        cursor_col: 12,
+    };
+    let first = emitter.sync_with_resolved(&caps, &placed1, 80, 1, 20, "", true, Some(&left), None);
+    assert!(first.contains("\x1b]44200;alloc;name=oslo.prompt;z=-15;pin=0;quiet=1\x1b\\"));
+    assert!(first.contains("rx=0c;ry=cur-0c;rw=80c;rh=1c"));
+    assert!(first.contains("backdrop_blur=18"));
+
+    let same = emitter.sync_with_resolved(&caps, &placed1, 80, 1, 25, "", true, Some(&left), None);
+    assert!(same.is_empty(), "unchanged geometry emits zero bytes");
+
+    let wrapped = Placed {
+        text: String::new(),
+        rows: 3,
+        cursor_row: 2,
+        cursor_col: 4,
+    };
+    let second =
+        emitter.sync_with_resolved(&caps, &wrapped, 80, 1, 84, "", true, Some(&left), None);
+    assert!(!second.contains("44200;alloc"));
+    assert!(second.contains("ry=cur-1c;rw=80c;rh=2c"));
+
+    let unfocused =
+        emitter.sync_with_resolved(&caps, &wrapped, 80, 1, 84, "", false, Some(&left), None);
+    assert!(unfocused.contains("dur=120ms;ease=ease-out"));
+    assert!(unfocused.contains("panel_a=50"));
+
+    let cleared = emitter.clear_all();
+    assert_eq!(cleared, "\x1b]44200;free;layer=oslo.prompt\x1b\\");
+    assert!(emitter.clear_all().is_empty());
+}
+
+#[test]
+fn emits_attached_pills_and_overlay_right_prompt() {
+    let mut emitter = PromptLayerEmitter::new();
+    let caps = caps_full();
+    let pill = PromptPillChrome {
+        col: 2,
+        len: 6,
+        bg: "#313244".into(),
+        alpha: 85,
+        radius: 6,
+        pad_x: 4,
+        pad_y: 1,
+        ..Default::default()
+    };
+    let left = (sample_chrome(), vec![pill]);
+    let mut right_chrome = sample_chrome();
+    right_chrome.mode = "overlay".into();
+    let right = (right_chrome, vec![]);
+    let placed = Placed {
+        text: String::new(),
+        rows: 1,
+        cursor_row: 0,
+        cursor_col: 10,
+    };
+    let seq = emitter.sync_with_resolved(
+        &caps,
+        &placed,
+        80,
+        0,
+        10,
+        "12:34",
+        true,
+        Some(&left),
+        Some(&right),
+    );
+    assert!(seq.contains(
+        "\x1b]44300;rect;id=op_0;layer=oslo.prompt;z=-1;pin=0;x=2;y=0;w=6;h=1;fill=#313244;fa=85;r=6"
+    ));
+    assert!(seq.contains("\x1b]44200;alloc;name=oslo.prompt.right;z=15;pin=0;quiet=1\x1b\\"));
+    assert!(seq.contains("local=1;clip=1;rx=74c;ry=cur-0c;rw=5c;rh=1c"));
+    assert!(seq.contains("\x1b]44201;use;layer=oslo.prompt.right;own_cursor=1\x1b\\"));
+
+    let freed = emitter.clear_all();
+    assert!(freed.contains("\x1b]44300;del;id=op_0\x1b\\"));
+    assert!(freed.contains("\x1b]44200;free;layer=oslo.prompt\x1b\\"));
+    assert!(freed.contains("\x1b]44200;free;layer=oslo.prompt.right\x1b\\"));
+}

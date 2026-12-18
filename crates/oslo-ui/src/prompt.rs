@@ -548,6 +548,12 @@ pub fn invalidate() {
     crate::pending::landed();
 }
 
+/// Request a prompt redraw without invalidating static segment content caches.
+pub fn redraw_frame() {
+    PROMPT_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    crate::pending::landed();
+}
+
 /// The current generation. Equal to a previous reading means nothing has changed since.
 pub fn generation() -> u64 {
     PROMPT_GENERATION.load(std::sync::atomic::Ordering::Relaxed)
@@ -589,3 +595,6 @@ pub use focus::{focused, set_focused};
 #[path = "prompt/continuation.rs"]
 mod continuation;
 pub use continuation::{block_depth, continuation_marker};
+
+#[path = "prompt/layer.rs"]
+pub mod layer;

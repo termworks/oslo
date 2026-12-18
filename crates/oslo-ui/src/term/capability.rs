@@ -83,6 +83,10 @@ pub struct Capabilities {
     pub osc9_progress: bool,
     pub osc99_notifications: bool,
     pub osc99_unfocused: bool,
+    pub ext_layers_44200: bool,
+    pub ext_layer_cur_anchor: bool,
+    pub ext_canvas_44300: bool,
+    pub ext_layer_shaders_44205: bool,
     pub origins: Origins,
     sync_override: SyncOverride,
 }
@@ -105,6 +109,10 @@ impl Capabilities {
             osc9_progress: false,
             osc99_notifications: false,
             osc99_unfocused: false,
+            ext_layers_44200: false,
+            ext_layer_cur_anchor: false,
+            ext_canvas_44300: false,
+            ext_layer_shaders_44205: false,
             origins: Origins::disabled(),
             sync_override: SyncOverride::Off,
         }
@@ -128,6 +136,10 @@ impl Capabilities {
             osc9_progress: false,
             osc99_notifications: false,
             osc99_unfocused: false,
+            ext_layers_44200: false,
+            ext_layer_cur_anchor: false,
+            ext_canvas_44300: false,
+            ext_layer_shaders_44205: false,
             origins: Origins {
                 semantic: Origin::Portable,
                 bracketed_paste: Origin::Portable,
@@ -220,6 +232,37 @@ impl Capabilities {
             self.origins.osc99_notifications = Origin::Verified;
         }
         self.osc99_unfocused |= verified.osc99_unfocused;
+        self.ext_layers_44200 |= verified.ext_layers_44200;
+        self.ext_layer_cur_anchor |= verified.ext_layer_cur_anchor;
+        self.ext_canvas_44300 |= verified.ext_canvas_44300;
+        self.ext_layer_shaders_44205 |= verified.ext_layer_shaders_44205;
+        self
+    }
+
+    /// Parse `TERM_EXT_OSC` capability pairs (e.g. `44200:1,44300:1,44205:1`).
+    pub fn with_ext_osc(mut self, spec: Option<&str>) -> Self {
+        let Some(raw) = spec else {
+            return self;
+        };
+        for item in raw.split(',') {
+            let trimmed = item.trim();
+            let Some((code, ver)) = trimmed.split_once(':') else {
+                continue;
+            };
+            let ok = ver.trim().parse::<u32>().is_ok_and(|v| v >= 1);
+            if !ok {
+                continue;
+            }
+            match code.trim() {
+                "44200" => {
+                    self.ext_layers_44200 = true;
+                    self.ext_layer_cur_anchor = true;
+                }
+                "44300" => self.ext_canvas_44300 = true,
+                "44205" => self.ext_layer_shaders_44205 = true,
+                _ => {}
+            }
+        }
         self
     }
 
@@ -241,6 +284,10 @@ impl Capabilities {
             osc9_progress: self.osc9_progress,
             osc99_notifications: self.osc99_notifications,
             osc99_unfocused: self.osc99_unfocused,
+            ext_layers_44200: self.ext_layers_44200,
+            ext_layer_cur_anchor: self.ext_layer_cur_anchor,
+            ext_canvas_44300: self.ext_canvas_44300,
+            ext_layer_shaders_44205: self.ext_layer_shaders_44205,
             origins: self.origins,
         }
     }
@@ -264,6 +311,10 @@ pub struct Verified {
     pub osc9_progress: bool,
     pub osc99_notifications: bool,
     pub osc99_unfocused: bool,
+    pub ext_layers_44200: bool,
+    pub ext_layer_cur_anchor: bool,
+    pub ext_canvas_44300: bool,
+    pub ext_layer_shaders_44205: bool,
 }
 
 /// Read-only view used by tests and future diagnostics.
@@ -284,6 +335,10 @@ pub struct Summary {
     pub osc9_progress: bool,
     pub osc99_notifications: bool,
     pub osc99_unfocused: bool,
+    pub ext_layers_44200: bool,
+    pub ext_layer_cur_anchor: bool,
+    pub ext_canvas_44300: bool,
+    pub ext_layer_shaders_44205: bool,
     pub origins: Origins,
 }
 
@@ -319,6 +374,7 @@ pub fn forget() {
 /// Detect host-contract features without installing the session snapshot.
 pub fn detect_host() -> Capabilities {
     Capabilities::from_environment(std::env::var("TERM_PROGRAM").ok().as_deref())
+        .with_ext_osc(std::env::var("TERM_EXT_OSC").ok().as_deref())
         .with_explicit_opt_ins(
             std::env::var("OSLO_SYNC_OUTPUT").ok().as_deref(),
             std::env::var("OSLO_CLICK_EVENTS").ok().as_deref(),
@@ -470,5 +526,21 @@ mod tests {
         assert!(summary.osc99_notifications);
         assert!(!summary.semantic_clicks);
         assert!(!summary.legacy_clicks);
+    }
+
+    #[test]
+    fn ext_osc_env_enables_layer_canvas_and_shader_flags() {
+        let none = Capabilities::portable().with_ext_osc(None);
+        assert!(!none.ext_layers_44200);
+        assert!(!none.ext_layer_cur_anchor);
+        assert!(!none.ext_canvas_44300);
+        assert!(!none.ext_layer_shaders_44205);
+
+        let full =
+            Capabilities::portable().with_ext_osc(Some("44000:1,44200:1,44205:1,44300:1,44401:1"));
+        assert!(full.ext_layers_44200);
+        assert!(full.ext_layer_cur_anchor);
+        assert!(full.ext_canvas_44300);
+        assert!(full.ext_layer_shaders_44205);
     }
 }

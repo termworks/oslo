@@ -185,6 +185,75 @@ pub(super) fn into_at(placed: &layout::Placed) -> screen::At {
     }
 }
 
+/// Paint the active editing row and sync prompt layer chrome in one frame.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn paint_active(
+    out: &mut dyn std::io::Write,
+    at_row: usize,
+    prompt: &str,
+    right: &str,
+    session: &Session,
+    assist: &mut dyn Assist,
+    synchronized: bool,
+    layers: &mut crate::prompt::layer::PromptLayerEmitter,
+) -> layout::Placed {
+    let layer0_right = if crate::prompt::layer::right_overlay_active() {
+        ""
+    } else {
+        right
+    };
+    let placed = draw(prompt, layer0_right, session, assist, true);
+    let mut frame = screen::redraw(at_row, &placed.text, into_at(&placed));
+    let cols = terminal_cols();
+    let lead = crate::transcript::lead();
+    let line_w =
+        crate::prompt::printed_width(prompt) + crate::prompt::printed_width(&session.buffer.text());
+    let layer_seq = layers.sync_frame(&placed, cols, lead, line_w, right, crate::prompt::focused());
+    frame.push_str(&layer_seq);
+    let _ = out.write_all(crate::paint::Frame::new(&frame, synchronized).as_bytes());
+    let _ = out.flush();
+    placed
+}
+
+/// Clear active prompt layers and erase the terminal display.
+pub(super) fn clear_screen(
+    out: &mut dyn std::io::Write,
+    layers: &mut crate::prompt::layer::PromptLayerEmitter,
+) {
+    let cleared = layers.clear_all();
+    if !cleared.is_empty() {
+        let _ = out.write_all(cleared.as_bytes());
+    }
+    let _ = out.write_all(b"\x1b[H\x1b[2J");
+}
+
+/// Clear active layers and park cursor at the prompt origin before switching language.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn toggle_language(
+    out: &mut dyn std::io::Write,
+    at_row: usize,
+    prompt: &str,
+    right: &str,
+    session: &Session,
+    assist: &mut dyn Assist,
+    synchronized: bool,
+    layers: &mut crate::prompt::layer::PromptLayerEmitter,
+) -> Outcome {
+    let placed = draw(prompt, right, session, assist, true);
+    let mut frame = layers.clear_all();
+    frame.push_str(&screen::redraw(at_row, &placed.text, into_at(&placed)));
+    let _ = out.write_all(crate::paint::Frame::new(&frame, synchronized).as_bytes());
+    if placed.cursor_row > 0 {
+        let _ = out.write_all(format!("\x1b[{}A", placed.cursor_row).as_bytes());
+    }
+    let _ = out.write_all(b"\r");
+    let _ = out.flush();
+    Outcome::ToggleLanguage {
+        text: session.buffer.text(),
+        cursor: session.buffer.cursor(),
+    }
+}
+
 /// A line from stdin, for when there is no terminal to edit on.
 pub(super) fn read_plain(prompt: &str) -> Outcome {
     // The prompt is written only for a terminal that cannot be edited on — `TERM=dumb`, a serial

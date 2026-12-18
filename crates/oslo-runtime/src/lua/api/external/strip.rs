@@ -18,12 +18,19 @@
 //! starship and hexe print a prompt and always will.
 
 use super::remember;
+use oslo_ui::prompt::layer::{PromptLayerChrome, PromptPillChrome, PromptSlotMeta};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+struct FrameEntry {
+    text: String,
+    hold: Duration,
+    meta: Option<PromptSlotMeta>,
+}
+
 pub(super) struct Strip {
-    frames: Vec<(String, Duration)>,
+    frames: Vec<FrameEntry>,
     began: Instant,
     horizon: Duration,
     sig: Vec<String>,
@@ -31,33 +38,180 @@ pub(super) struct Strip {
 
 impl Strip {
     /// The frame due now, or `None` once the horizon has passed.
-    fn due(&self) -> Option<&str> {
+    fn due(&self) -> Option<(&str, Option<&PromptSlotMeta>)> {
         let elapsed = self.began.elapsed();
         if elapsed >= self.horizon || self.frames.is_empty() {
             return None;
         }
-        let cycle: Duration = self.frames.iter().map(|(_, hold)| *hold).sum();
+        let cycle: Duration = self.frames.iter().map(|f| f.hold).sum();
         if cycle.is_zero() {
-            return self.frames.first().map(|(text, _)| text.as_str());
+            return self
+                .frames
+                .first()
+                .map(|f| (f.text.as_str(), f.meta.as_ref()));
         }
-        // Wrapped, so a cycle shorter than the horizon repeats rather than freezing on its last
-        // picture -- the animation is what the caller asked for.
         let mut at = Duration::from_nanos((elapsed.as_nanos() % cycle.as_nanos()) as u64);
-        for (text, hold) in &self.frames {
-            if at < *hold {
-                return Some(text);
+        for frame in &self.frames {
+            if at < frame.hold {
+                return Some((frame.text.as_str(), frame.meta.as_ref()));
             }
-            at -= *hold;
+            at -= frame.hold;
         }
-        self.frames.last().map(|(text, _)| text.as_str())
+        self.frames
+            .last()
+            .map(|f| (f.text.as_str(), f.meta.as_ref()))
     }
 }
 
+fn json_str(obj: &serde_json::Value, key: &str) -> String {
+    obj.get(key)
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn json_u8(obj: &serde_json::Value, key: &str) -> Option<u8> {
+    obj.get(key)
+        .and_then(|v| v.as_i64())
+        .map(|n| n.clamp(0, 255) as u8)
+}
+
+fn json_i8(obj: &serde_json::Value, key: &str) -> Option<i8> {
+    obj.get(key)
+        .and_then(|v| v.as_i64())
+        .map(|n| n.clamp(-128, 127) as i8)
+}
+
+fn json_i16(obj: &serde_json::Value, key: &str) -> Option<i16> {
+    obj.get(key)
+        .and_then(|v| v.as_i64())
+        .map(|n| n.clamp(-32768, 32767) as i16)
+}
+
+fn parse_chrome(val: &serde_json::Value) -> Option<PromptLayerChrome> {
+    let obj = val.as_object()?;
+    if obj.is_empty() {
+        return None;
+    }
+    let enabled = val.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
+    let pad = json_u8(val, "pad");
+    Some(PromptLayerChrome {
+        enabled,
+        mode: json_str(val, "mode"),
+        width: json_str(val, "width"),
+        z: json_i16(val, "z"),
+        panel_bg: json_str(val, "panel_bg"),
+        panel_bg2: json_str(val, "panel_bg2"),
+        panel_grad: json_str(val, "panel_grad"),
+        panel_a: json_u8(val, "panel_a"),
+        backdrop_blur: json_u8(val, "backdrop_blur").or_else(|| json_u8(val, "blur")),
+        border: {
+            let b = json_str(val, "border");
+            if b.is_empty() {
+                json_str(val, "border_rgb")
+            } else {
+                b
+            }
+        },
+        border_a: json_u8(val, "border_a"),
+        border_w: json_u8(val, "border_w"),
+        radius: json_u8(val, "radius").or_else(|| json_u8(val, "r")),
+        pad_x: json_u8(val, "pad_x").or(pad),
+        pad_y: json_u8(val, "pad_y").or(pad),
+        shadow: {
+            let s = json_str(val, "shadow_rgb");
+            if s.is_empty() {
+                json_str(val, "shadow")
+            } else {
+                s
+            }
+        },
+        shadow_a: json_u8(val, "shadow_a"),
+        shadow_x: json_i8(val, "shadow_x").or_else(|| json_i8(val, "shadow_dx")),
+        shadow_y: json_i8(val, "shadow_y").or_else(|| json_i8(val, "shadow_dy")),
+        shadow_blur: json_u8(val, "shadow").or_else(|| json_u8(val, "shadow_blur")),
+        shader: json_str(val, "shader"),
+    })
+}
+
+fn parse_pills(val: &serde_json::Value) -> Vec<PromptPillChrome> {
+    let Some(list) = val.as_array() else {
+        return Vec::new();
+    };
+    list.iter()
+        .filter_map(|item| {
+            let len = item
+                .get("width")
+                .or_else(|| item.get("len"))
+                .and_then(|v| v.as_u64())? as usize;
+            if len == 0 {
+                return None;
+            }
+            let col = item
+                .get("x")
+                .or_else(|| item.get("col"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0) as usize;
+            let bg = {
+                let f = json_str(item, "fill");
+                if f.is_empty() {
+                    json_str(item, "bg")
+                } else {
+                    f
+                }
+            };
+            Some(PromptPillChrome {
+                col,
+                len,
+                bg,
+                alpha: json_u8(item, "a")
+                    .or_else(|| json_u8(item, "alpha"))
+                    .unwrap_or(0),
+                radius: json_u8(item, "r")
+                    .or_else(|| json_u8(item, "radius"))
+                    .unwrap_or(0),
+                pad_x: json_u8(item, "pad_x").unwrap_or(0),
+                pad_y: json_u8(item, "pad_y").unwrap_or(0),
+                border: json_str(item, "border"),
+                border_a: json_u8(item, "border_a").unwrap_or(0),
+                border_w: json_u8(item, "border_w").unwrap_or(0),
+            })
+        })
+        .collect()
+}
+
+fn parse_slot_meta(obj: &serde_json::Value) -> Option<PromptSlotMeta> {
+    let layer = obj.get("layer").and_then(parse_chrome);
+    let pills = obj.get("pills").map(parse_pills).unwrap_or_default();
+    if layer.is_none() && pills.is_empty() {
+        None
+    } else {
+        Some(PromptSlotMeta { layer, pills })
+    }
+}
+
+/// Parse a single `--layer-meta` JSON response (`{"mode":"line","text":...,"layer":...,"pills":...}`).
+pub(super) fn parse_layer_meta(out: &str) -> Option<(String, Option<PromptSlotMeta>)> {
+    let trimmed = out.trim();
+    if !trimmed.starts_with('{') {
+        return None;
+    }
+    let parsed: serde_json::Value = serde_json::from_str(trimmed).ok()?;
+    if parsed.get("frames").is_some() {
+        return None;
+    }
+    let has_meta_keys = parsed.get("layer").is_some()
+        || parsed.get("pills").is_some()
+        || parsed.get("mode").and_then(|v| v.as_str()) == Some("line");
+    if !has_meta_keys {
+        return None;
+    }
+    let text = parsed.get("text")?.as_str()?.to_string();
+    let meta = parse_slot_meta(&parsed);
+    Some((text, meta))
+}
+
 /// A filmstrip reply: `{"frames":[{"text":…,"next_frame_ms":N}, …]}`.
-///
-/// Anything else — a tool that ignored the horizon and printed a prompt, or printed nothing
-/// parseable — is `None`, and the caller treats what it printed as the prompt itself. That is what
-/// keeps `frames` from breaking a tool that turns out not to speak it.
 pub(super) fn parse_strip(out: &str, horizon: Duration) -> Option<Strip> {
     let parsed: serde_json::Value = serde_json::from_str(out.trim()).ok()?;
     let list = parsed.get("frames")?.as_array()?;
@@ -68,7 +222,12 @@ pub(super) fn parse_strip(out: &str, horizon: Duration) -> Option<Strip> {
             .get("next_frame_ms")
             .and_then(|v| v.as_u64())
             .unwrap_or(0);
-        frames.push((text, Duration::from_millis(hold)));
+        let meta = parse_slot_meta(frame);
+        frames.push(FrameEntry {
+            text,
+            hold: Duration::from_millis(hold),
+            meta,
+        });
     }
     (!frames.is_empty()).then_some(Strip {
         frames,
@@ -78,7 +237,24 @@ pub(super) fn parse_strip(out: &str, horizon: Duration) -> Option<Strip> {
     })
 }
 
+fn meta_cache() -> &'static Mutex<HashMap<String, Option<PromptSlotMeta>>> {
+    static META: OnceLock<Mutex<HashMap<String, Option<PromptSlotMeta>>>> = OnceLock::new();
+    META.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub(super) fn publish_cached_meta(slot: &str, key: &str) {
+    if slot.is_empty() {
+        return;
+    }
+    if let Ok(guard) = meta_cache().lock()
+        && let Some(meta) = guard.get(key)
+    {
+        oslo_ui::prompt::layer::publish_slot(slot, meta.clone());
+    }
+}
+
 pub(super) fn absorb(
+    slot: &str,
     key: &str,
     out: String,
     horizon: Option<Duration>,
@@ -88,12 +264,37 @@ pub(super) fn absorb(
         && let Some(mut strip) = parse_strip(&out, horizon)
     {
         strip.sig = sig;
-        let text = strip.due().unwrap_or_default().to_string();
+        let (text, meta) = strip
+            .due()
+            .map(|(t, m)| (t.to_string(), m.cloned()))
+            .unwrap_or_default();
+        if !slot.is_empty() {
+            oslo_ui::prompt::layer::publish_slot(slot, meta.clone());
+        }
+        if let Ok(mut guard) = meta_cache().lock() {
+            guard.insert(key.to_string(), meta);
+        }
         if let Ok(mut held) = strips().lock() {
             held.insert(key.to_string(), strip);
         }
         remember(key, text.clone());
         return text;
+    }
+    if let Some((text, meta)) = parse_layer_meta(&out) {
+        if !slot.is_empty() {
+            oslo_ui::prompt::layer::publish_slot(slot, meta.clone());
+        }
+        if let Ok(mut guard) = meta_cache().lock() {
+            guard.insert(key.to_string(), meta);
+        }
+        remember(key, text.clone());
+        return text;
+    }
+    if !slot.is_empty() {
+        oslo_ui::prompt::layer::publish_slot(slot, None);
+    }
+    if let Ok(mut guard) = meta_cache().lock() {
+        guard.insert(key.to_string(), None);
     }
     remember(key, out.clone());
     out
@@ -104,20 +305,23 @@ pub(super) fn strips() -> &'static Mutex<HashMap<String, Strip>> {
     STRIPS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-pub(super) fn playing(key: &str, sig: &[String]) -> Option<String> {
+pub(super) fn playing(slot: &str, key: &str, sig: &[String]) -> Option<String> {
     let held = strips().lock().ok()?;
     let strip = held.get(key)?;
     if strip.sig != sig {
         return None;
     }
-    strip.due().map(str::to_string)
+    let (text, meta) = strip.due()?;
+    if !slot.is_empty() {
+        oslo_ui::prompt::layer::publish_slot(slot, meta.cloned());
+    }
+    Some(text.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// A filmstrip is a list of pictures with holds; anything else is a prompt.
     #[test]
     fn a_filmstrip_is_recognised_and_anything_else_is_not() {
         let strip = parse_strip(
@@ -126,51 +330,59 @@ mod tests {
         )
         .expect("two frames");
         assert_eq!(strip.frames.len(), 2);
-        assert_eq!(strip.frames[0].1, Duration::from_millis(100));
+        assert_eq!(strip.frames[0].hold, Duration::from_millis(100));
 
-        // A tool that ignored the horizon printed its prompt: that is not a strip, and must be drawn
-        // as-is rather than swallowed.
         assert!(parse_strip("\u{1b}[32m~/src\u{1b}[0m", Duration::from_millis(1000)).is_none());
         assert!(parse_strip("{\"frames\":[]}", Duration::from_millis(1000)).is_none());
     }
 
-    /// Playback walks the holds, wraps at the end of the cycle, and stops at the horizon.
     #[test]
     fn playback_wraps_within_the_cycle_and_stops_at_the_horizon() {
-        let frames = vec![
-            ("a".to_string(), Duration::from_millis(100)),
-            ("b".to_string(), Duration::from_millis(100)),
-        ];
-        // Begun far enough back to land in the second frame of the second lap: 250ms into a 200ms
-        // cycle is 50ms in, which is "a" -- the wrap is the animation continuing.
+        let mk = |t: &str| FrameEntry {
+            text: t.to_string(),
+            hold: Duration::from_millis(100),
+            meta: None,
+        };
         let strip = Strip {
-            frames: frames.clone(),
+            frames: vec![mk("a"), mk("b")],
             began: Instant::now() - Duration::from_millis(250),
             horizon: Duration::from_millis(1000),
             sig: Vec::new(),
         };
-        assert_eq!(
-            strip.due(),
-            Some("a"),
-            "250ms into a 200ms cycle is 50ms in"
-        );
+        assert_eq!(strip.due().map(|(t, _)| t), Some("a"));
 
         let mid = Strip {
-            frames: frames.clone(),
+            frames: vec![mk("a"), mk("b")],
             began: Instant::now() - Duration::from_millis(150),
             horizon: Duration::from_millis(1000),
             sig: Vec::new(),
         };
-        assert_eq!(mid.due(), Some("b"), "150ms in is the second frame");
+        assert_eq!(mid.due().map(|(t, _)| t), Some("b"));
 
-        // Past the horizon the data underneath could have moved, so the strip is spent and the tool is
-        // asked again rather than looping on pictures that may no longer be true.
         let spent = Strip {
-            frames,
+            frames: vec![mk("a"), mk("b")],
             began: Instant::now() - Duration::from_millis(1200),
             horizon: Duration::from_millis(1000),
             sig: Vec::new(),
         };
-        assert_eq!(spent.due(), None, "past its horizon a strip is spent");
+        assert!(spent.due().is_none());
+    }
+
+    #[test]
+    fn parses_single_layer_meta_json_with_pills() {
+        let raw = r##"{"mode":"line","text":"~/src > ","layer":{"panel_bg":"#1e1e2e","backdrop_blur":18,"radius":10},"pills":[{"x":0,"width":5,"fill":"#313244","a":85,"r":6}]}"##;
+        let (text, meta) = parse_layer_meta(raw).expect("layer meta json");
+        assert_eq!(text, "~/src > ");
+        let meta = meta.expect("slot meta");
+        let chrome = meta.layer.expect("layer chrome");
+        assert_eq!(chrome.panel_bg, "#1e1e2e");
+        assert_eq!(chrome.backdrop_blur, Some(18));
+        assert_eq!(chrome.radius, Some(10));
+        assert_eq!(meta.pills.len(), 1);
+        assert_eq!(meta.pills[0].len, 5);
+        assert_eq!(meta.pills[0].bg, "#313244");
+        assert_eq!(meta.pills[0].alpha, 85);
+        assert_eq!(meta.pills[0].radius, 6);
+        assert!(parse_layer_meta("~/plain > ").is_none());
     }
 }

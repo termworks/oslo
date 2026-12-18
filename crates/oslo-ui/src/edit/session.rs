@@ -6,7 +6,6 @@
 use super::buffer::{Buffer, Case};
 use super::events::{Pending, Tracker, Trigger};
 use super::keymap::{Action, action};
-
 use super::screen;
 pub use crate::term::Key;
 use crate::term::{InputEvent, Keys, PasteError, Restore, Screen};
@@ -334,6 +333,7 @@ pub fn read_line(
     let mut drawn = false;
     let mut idle = false;
     let mut tracker = Tracker::new();
+    let mut layers = crate::prompt::layer::PromptLayerEmitter::new();
     let mut repaint = true;
     // Rendered once up front, then only when an input to it has moved.
     let (mut prompt, mut right) = render();
@@ -370,10 +370,16 @@ pub fn read_line(
         let (prompt, right) = (prompt.as_str(), right.as_str());
 
         if repaint {
-            let placed = draw(prompt, right, &session, assist, true);
-            let frame = screen::redraw(at_row, &placed.text, into_at(&placed));
-            let _ = out.write_all(crate::paint::Frame::new(&frame, synchronized).as_bytes());
-            let _ = out.flush();
+            let placed = frame::paint_active(
+                &mut out,
+                at_row,
+                prompt,
+                right,
+                &session,
+                assist,
+                synchronized,
+                &mut layers,
+            );
             at_row = placed.cursor_row;
             let cols = crate::dropdown::terminal_cols();
             let lead = crate::transcript::lead();
@@ -540,34 +546,25 @@ pub fn read_line(
                 repaint = true;
             }
             Step::ToggleLanguage => {
-                let placed = draw(prompt, right, &session, assist, true);
-                let frame = screen::redraw(at_row, &placed.text, into_at(&placed));
-                let _ = out.write_all(crate::paint::Frame::new(&frame, synchronized).as_bytes());
-                if placed.cursor_row > 0 {
-                    let _ = out.write_all(format!("\x1b[{}A", placed.cursor_row).as_bytes());
-                }
-                let _ = out.write_all(b"\r");
-                let _ = out.flush();
-                return Outcome::ToggleLanguage {
-                    text: session.buffer.text(),
-                    cursor: session.buffer.cursor(),
-                };
+                return frame::toggle_language(
+                    &mut out,
+                    at_row,
+                    prompt,
+                    right,
+                    &session,
+                    assist,
+                    synchronized,
+                    &mut layers,
+                );
             }
             Step::ClearScreen => {
                 Tracker::emit_now(&mut out, &Pending::Clear);
-                let _ = out.write_all(b"\x1b[H\x1b[2J");
+                frame::clear_screen(&mut out, &mut layers);
                 at_row = 0;
                 crate::transcript::blanked();
                 tracker.clear_semantic();
             }
             step @ (Step::Accept { .. } | Step::Interrupted | Step::Eof) => {
-                if matches!(step, Step::Accept { .. }) {
-                    let line_len = session.buffer.text().chars().count();
-                    Tracker::emit_now(&mut out, &Pending::Accept { line_len });
-                } else if matches!(step, Step::Interrupted) {
-                    Tracker::emit_now(&mut out, &Pending::Interrupt);
-                }
-                tracker.clear_semantic();
                 return ending::leave(
                     step,
                     &mut session,
@@ -578,6 +575,8 @@ pub fn read_line(
                         assist,
                         at_row,
                         synchronized,
+                        tracker: &mut tracker,
+                        layers: &mut layers,
                     },
                 );
             }
