@@ -31,7 +31,9 @@ use std::time::{Duration, Instant};
 
 #[path = "external/strip.rs"]
 mod strip;
-use strip::{absorb, playing, publish_cached_meta};
+#[cfg(test)]
+use strip::remember;
+use strip::{absorb, clear_strip_and_meta, playing, publish_cached_meta, remembered};
 
 /// What a config asked for.
 pub struct Spec {
@@ -251,20 +253,12 @@ fn running_at(key: &str, sig: Vec<String>) {
     }
 }
 
-/// The last output each command produced, so a slow or async run has something to show.
-fn cache() -> &'static Mutex<HashMap<String, String>> {
-    static CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-fn remembered(key: &str) -> Option<String> {
-    cache().lock().ok()?.get(key).cloned()
-}
-
-fn remember(key: &str, value: String) {
-    if let Ok(mut c) = cache().lock() {
-        c.insert(key.to_string(), value);
+/// Drop cached prompt outputs, strips, and layer metadata so the next render re-runs the tool.
+pub(crate) fn clear_cache() {
+    if let Ok(mut at) = ran_at().lock() {
+        at.clear();
     }
+    clear_strip_and_meta();
 }
 
 /// How long the *first* answer is waited for, whatever the configured deadline says.
@@ -494,6 +488,11 @@ pub(crate) fn run(command: &str, args: &[String], timeout: Duration) -> Option<S
         None => std::ffi::OsStr::new(command),
     };
     let mut command = Command::new(command);
+    if let Some(spec) = oslo_ui::term::capability::snapshot()
+        .merged_ext_osc_env(std::env::var("TERM_EXT_OSC").ok().as_deref())
+    {
+        command.env("TERM_EXT_OSC", spec);
+    }
     command
         .args(args)
         .stdin(Stdio::null())

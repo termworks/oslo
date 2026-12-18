@@ -266,6 +266,54 @@ impl Capabilities {
         self
     }
 
+    /// Build a `TERM_EXT_OSC` string from verified layer capabilities for child tools.
+    pub fn ext_osc_env_value(self) -> Option<String> {
+        if !self.ext_layers_44200 {
+            return None;
+        }
+        let mut out = String::from("44000:1,44102:1,44200:1,44201:1,44202:1,44203:1");
+        if self.ext_canvas_44300 {
+            out.push_str(",44300:1");
+        }
+        if self.ext_layer_shaders_44205 {
+            out.push_str(",44205:1");
+        }
+        Some(out)
+    }
+
+    /// Upgrade an existing `TERM_EXT_OSC` value with verified `442xx`/`443xx` entries when absent.
+    pub fn merged_ext_osc_env(self, existing: Option<&str>) -> Option<String> {
+        if !self.ext_layers_44200 {
+            return None;
+        }
+        let Some(raw) = existing.map(str::trim).filter(|s| !s.is_empty()) else {
+            return self.ext_osc_env_value();
+        };
+        if raw.split(',').any(|tok| tok.trim().starts_with("44200:")) {
+            return None;
+        }
+        let mut out = String::from(raw);
+        for tok in [
+            "44000:1", "44102:1", "44200:1", "44201:1", "44202:1", "44203:1",
+        ] {
+            let code = tok.split(':').next().unwrap_or("");
+            if !raw
+                .split(',')
+                .any(|e| e.trim().split(':').next() == Some(code))
+            {
+                out.push(',');
+                out.push_str(tok);
+            }
+        }
+        if self.ext_canvas_44300 && !raw.split(',').any(|e| e.trim().starts_with("44300:")) {
+            out.push_str(",44300:1");
+        }
+        if self.ext_layer_shaders_44205 && !raw.split(',').any(|e| e.trim().starts_with("44205:")) {
+            out.push_str(",44205:1");
+        }
+        Some(out)
+    }
+
     /// Stable diagnostic data with no environment reads or terminal queries.
     pub const fn summary(self) -> Summary {
         Summary {
@@ -407,6 +455,22 @@ pub fn snapshot() -> &'static Capabilities {
     initialize()
 }
 
+/// Update the session snapshot's OSC 44xxx layer flags from the current `TERM_EXT_OSC` env var.
+pub fn sync_ext_osc_from_env() -> bool {
+    let current = *initialize();
+    let mut updated = current;
+    updated.ext_layers_44200 = false;
+    updated.ext_layer_cur_anchor = false;
+    updated.ext_canvas_44300 = false;
+    updated.ext_layer_shaders_44205 = false;
+    let updated = updated.with_ext_osc(std::env::var("TERM_EXT_OSC").ok().as_deref());
+    if updated == current {
+        return false;
+    }
+    install(updated);
+    true
+}
+
 /// Return the installed session without performing detection or terminal I/O.
 pub fn snapshot_if_initialized() -> Option<&'static Capabilities> {
     let installed = SESSION.load(Ordering::Acquire);
@@ -415,132 +479,5 @@ pub fn snapshot_if_initialized() -> Option<&'static Capabilities> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn unknown_hosts_get_only_safe_portable_features() {
-        let capabilities = Capabilities::from_environment(Some("xterm-kitty"));
-        assert_eq!(capabilities.semantic, SemanticProtocol::Osc133);
-        assert!(capabilities.semantic_basic);
-        assert!(capabilities.bracketed_paste);
-        assert!(!capabilities.osc133_cmdline_url);
-        assert!(!capabilities.synchronized_output);
-        assert!(!capabilities.kitty_keyboard);
-        assert!(!capabilities.semantic_clicks);
-        assert!(!capabilities.legacy_clicks);
-        assert!(!capabilities.osc9_progress);
-        assert!(!capabilities.osc99_notifications);
-    }
-
-    #[test]
-    fn disabled_sessions_select_a_null_backend() {
-        let capabilities = Capabilities::disabled();
-        assert_eq!(capabilities.semantic, SemanticProtocol::None);
-        assert!(!capabilities.semantic_basic);
-        assert!(!capabilities.bracketed_paste);
-        assert!(!capabilities.kitty_keyboard);
-    }
-
-    #[test]
-    fn exact_host_contracts_enable_only_their_own_features() {
-        let vscode = Capabilities::from_environment(Some("vscode"));
-        assert_eq!(vscode.semantic, SemanticProtocol::Vscode633);
-        assert!(vscode.vscode_rich);
-        assert!(!vscode.osc1337_user_vars);
-
-        for host in ["iTerm.app", "WezTerm"] {
-            let capabilities = Capabilities::from_environment(Some(host));
-            assert!(capabilities.osc1337_user_vars, "{host}");
-            assert!(!capabilities.vscode_rich, "{host}");
-        }
-        assert!(Capabilities::from_environment(Some("iTerm.app")).osc9_progress);
-        assert!(!Capabilities::from_environment(Some("WezTerm")).osc9_progress);
-    }
-
-    #[test]
-    fn click_events_require_an_explicit_exact_opt_in() {
-        for value in [None, Some(""), Some("0"), Some("true"), Some("yes")] {
-            assert!(
-                !Capabilities::portable()
-                    .with_editor_opt_ins(value)
-                    .semantic_clicks
-            );
-        }
-        assert!(
-            Capabilities::portable()
-                .with_editor_opt_ins(Some("1"))
-                .semantic_clicks
-        );
-        assert!(
-            Capabilities::portable()
-                .with_editor_opt_ins(Some("legacy"))
-                .legacy_clicks
-        );
-        assert!(
-            !Capabilities::portable()
-                .with_editor_opt_ins(Some("legacy"))
-                .semantic_clicks
-        );
-    }
-
-    #[test]
-    fn synchronized_output_requires_an_explicit_exact_opt_in() {
-        let off = Capabilities::portable().with_explicit_opt_ins(Some("true"), None, None);
-        assert!(!off.synchronized_output);
-        let on = Capabilities::portable().with_explicit_opt_ins(Some("1"), None, None);
-        assert!(on.synchronized_output);
-        let forced_off = Capabilities::portable()
-            .with_explicit_opt_ins(Some("0"), None, None)
-            .with_verified(Verified {
-                synchronized_output: true,
-                ..Verified::default()
-            });
-        assert!(!forced_off.synchronized_output);
-    }
-
-    #[test]
-    fn kitty_semantic_extensions_require_an_exact_opt_in() {
-        for value in [None, Some(""), Some("1"), Some("Kitty")] {
-            let capabilities = Capabilities::portable().with_explicit_opt_ins(None, None, value);
-            assert!(!capabilities.semantic_secondary, "{value:?}");
-            assert!(!capabilities.osc133_cmdline_url, "{value:?}");
-        }
-        let capabilities =
-            Capabilities::portable().with_explicit_opt_ins(None, None, Some("kitty"));
-        assert!(capabilities.semantic_secondary);
-        assert!(capabilities.osc133_cmdline_url);
-    }
-
-    #[test]
-    fn negotiated_features_are_explicit_and_visible_in_the_summary() {
-        let capabilities = Capabilities::portable().with_verified(Verified {
-            synchronized_output: true,
-            kitty_keyboard: true,
-            osc99_notifications: true,
-            ..Verified::default()
-        });
-        let summary = capabilities.summary();
-        assert!(summary.synchronized_output);
-        assert!(summary.kitty_keyboard_disambiguate);
-        assert!(summary.osc99_notifications);
-        assert!(!summary.semantic_clicks);
-        assert!(!summary.legacy_clicks);
-    }
-
-    #[test]
-    fn ext_osc_env_enables_layer_canvas_and_shader_flags() {
-        let none = Capabilities::portable().with_ext_osc(None);
-        assert!(!none.ext_layers_44200);
-        assert!(!none.ext_layer_cur_anchor);
-        assert!(!none.ext_canvas_44300);
-        assert!(!none.ext_layer_shaders_44205);
-
-        let full =
-            Capabilities::portable().with_ext_osc(Some("44000:1,44200:1,44205:1,44300:1,44401:1"));
-        assert!(full.ext_layers_44200);
-        assert!(full.ext_layer_cur_anchor);
-        assert!(full.ext_canvas_44300);
-        assert!(full.ext_layer_shaders_44205);
-    }
-}
+#[path = "capability/tests.rs"]
+mod tests;

@@ -5,8 +5,17 @@ use super::query::{self, Background, ReplyMatch};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const TIMEOUT_MS: u64 = 100;
+const SSH_TIMEOUT_MS: u64 = 300;
 const _: () = assert!(TIMEOUT_MS <= 100);
 static QUERY_ID: AtomicU64 = AtomicU64::new(1);
+
+fn effective_timeout_ms() -> u64 {
+    if std::env::var_os("SSH_CONNECTION").is_some() || std::env::var_os("SSH_TTY").is_some() {
+        SSH_TIMEOUT_MS
+    } else {
+        TIMEOUT_MS
+    }
+}
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Result {
@@ -25,7 +34,7 @@ pub fn on(fd: i32, query_background: bool) -> Result {
     let (replies, pending) = query::query_sequences(
         fd,
         &request,
-        TIMEOUT_MS,
+        effective_timeout_ms(),
         |bytes| classify(bytes, &id),
         |replies| replies.iter().any(|reply| is_primary_da(reply)),
     );

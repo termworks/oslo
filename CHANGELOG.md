@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.10.9] - 2026-12-18
+
+### <!-- 0 -->⛰️  Features
+
+- Probe and sync OSC 44xxx over SSH
+
 ## [0.10.8] - 2026-12-18
 
 ### <!-- 0 -->⛰️  Features

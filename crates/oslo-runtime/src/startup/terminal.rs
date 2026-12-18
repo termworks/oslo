@@ -30,7 +30,12 @@ pub fn initialize() {
         oslo_ui::term::query::hold_echo(tty.fd());
     }
     oslo_ui::term::keyboard::remember_support(verified.kitty_keyboard);
-    oslo_ui::term::capability::initialize_with_verified(verified);
+    let caps = oslo_ui::term::capability::initialize_with_verified(verified);
+    let existing_ext = std::env::var("TERM_EXT_OSC").ok();
+    if let Some(spec) = caps.merged_ext_osc_env(existing_ext.as_deref()) {
+        // SAFETY: startup::terminal::initialize runs single-threaded before worker threads start.
+        unsafe { std::env::set_var("TERM_EXT_OSC", spec) };
+    }
     oslo_ui::marks::enable(true);
     if let Some(background) = background {
         oslo_ui::theme::set_background(background);

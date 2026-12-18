@@ -124,12 +124,12 @@ fn store() -> &'static Mutex<Store> {
 
 /// Configure prompt layer mode and default chrome from `oslo.prompt.layer`.
 pub fn set_config(mode: PromptLayerMode, defaults: Option<PromptLayerChrome>) {
-    if let Ok(mut guard) = store().lock() {
-        if guard.mode != mode || guard.defaults != defaults {
-            guard.mode = mode;
-            guard.defaults = defaults;
-            SLOT_GEN.fetch_add(1, Ordering::Release);
-        }
+    if let Ok(mut guard) = store().lock()
+        && (guard.mode != mode || guard.defaults != defaults)
+    {
+        guard.mode = mode;
+        guard.defaults = defaults;
+        SLOT_GEN.fetch_add(1, Ordering::Release);
     }
 }
 
@@ -155,12 +155,12 @@ pub fn publish_slot(slot: &str, meta: Option<PromptSlotMeta>) {
 
 /// Clear published slot metadata (used in tests and on reset).
 pub fn clear_slots() {
-    if let Ok(mut guard) = store().lock() {
-        if guard.left.is_some() || guard.right.is_some() {
-            guard.left = None;
-            guard.right = None;
-            SLOT_GEN.fetch_add(1, Ordering::Release);
-        }
+    if let Ok(mut guard) = store().lock()
+        && (guard.left.is_some() || guard.right.is_some())
+    {
+        guard.left = None;
+        guard.right = None;
+        SLOT_GEN.fetch_add(1, Ordering::Release);
     }
 }
 
