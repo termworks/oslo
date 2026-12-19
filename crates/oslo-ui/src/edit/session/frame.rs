@@ -219,9 +219,7 @@ pub(super) fn paint_active(
     let mut frame = screen::redraw(at_row, &placed.text, into_at(&placed));
     let cols = terminal_cols();
     let lead = crate::transcript::lead();
-    let line_w =
-        crate::prompt::printed_width(prompt) + crate::prompt::printed_width(&session.buffer.text());
-    let layer_seq = layers.sync_frame(&placed, cols, lead, line_w, right, crate::prompt::focused());
+    let layer_seq = layers.sync_frame(&placed, cols, lead, prompt, right, crate::prompt::focused());
     frame.push_str(&layer_seq);
     let _ = out.write_all(crate::paint::Frame::new(&frame, synchronized).as_bytes());
     let _ = out.flush();

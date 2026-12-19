@@ -48,10 +48,6 @@ impl PromptLayerChrome {
         self.mode.eq_ignore_ascii_case("overlay")
     }
 
-    fn is_fit(&self) -> bool {
-        self.width.eq_ignore_ascii_case("fit")
-    }
-
     fn merge_defaults(&self, defaults: &Self) -> Self {
         Self {
             enabled: self.enabled || defaults.enabled,
@@ -216,14 +212,17 @@ pub fn right_overlay_active() -> bool {
 #[derive(Debug, Default)]
 pub struct PromptLayerEmitter {
     left_active: bool,
+    left_box_active: bool,
     right_active: bool,
     left_uikit: bool,
+    left_box_uikit: bool,
     right_uikit: bool,
     cached_slot_gen: u64,
     cached_caps_key: u8,
     cached_left: Option<(PromptLayerChrome, Vec<PromptPillChrome>)>,
     cached_right: Option<(PromptLayerChrome, Vec<PromptPillChrome>)>,
     last_left_cfg: String,
+    last_left_box_cfg: String,
     last_left_shader: String,
     last_left_pills: String,
     last_left_pill_count: usize,
@@ -243,7 +242,7 @@ impl PromptLayerEmitter {
         placed: &Placed,
         cols: usize,
         lead: usize,
-        line_w: usize,
+        prompt_text: &str,
         right_text: &str,
         focused: bool,
     ) -> String {
@@ -263,7 +262,7 @@ impl PromptLayerEmitter {
             placed,
             cols,
             lead,
-            line_w,
+            prompt_text,
             right_text,
             focused,
             left.as_ref(),
@@ -281,7 +280,7 @@ impl PromptLayerEmitter {
         placed: &Placed,
         cols: usize,
         lead: usize,
-        line_w: usize,
+        prompt_text: &str,
         right_text: &str,
         focused: bool,
         left: Option<&(PromptLayerChrome, Vec<PromptPillChrome>)>,
@@ -292,33 +291,36 @@ impl PromptLayerEmitter {
         let offset_up = placed.cursor_row.saturating_sub(lead);
         let focus_changed = self.last_focused.is_some_and(|prev| prev != focused);
         self.last_focused = Some(focused);
+        let (prompt_w, prompt_rows) = prompt_content_dims(prompt_text);
 
         if let Some((chrome, pills)) = left {
-            let z = chrome.z.unwrap_or(-15);
-            let card_w = if chrome.is_fit() {
-                line_w.clamp(1, cols.max(1))
-            } else {
-                cols.max(1)
-            };
+            let outer_z = chrome.z.unwrap_or(-18);
+            let inner_z = chrome.z.map_or(-14, |z| (z + 2).min(-1));
+            let outer_w = cols.max(1);
+            let outer_pad = (
+                chrome.pad_x.unwrap_or(10).max(10),
+                chrome.pad_y.unwrap_or(5).max(5),
+            );
             if !self.left_active {
                 let _ = write!(
                     out,
-                    "\x1b]44200;alloc;name=oslo.prompt;z={z};pin=0;quiet=1\x1b\\"
+                    "\x1b]44200;alloc;name=oslo.prompt;z={outer_z};pin=0;quiet=1\x1b\\"
                 );
                 self.left_active = true;
                 self.last_left_cfg.clear();
                 self.last_left_shader.clear();
-                self.last_left_pills.clear();
             }
             let cfg = build_cfg(
                 "oslo.prompt",
-                z,
+                outer_z,
                 false,
                 0,
                 offset_up,
-                card_w,
+                outer_w,
                 content_rows,
                 chrome,
+                Some(outer_pad),
+                false,
                 focused,
                 caps.ext_uikit_44600,
             );
@@ -335,7 +337,7 @@ impl PromptLayerEmitter {
                 let st = if focused { "focused" } else { "unfocused" };
                 let _ = write!(
                     out,
-                    "\x1b]44600;set;id=oslo.prompt;role=prompt;layer=oslo.prompt;z={z};state={st}\x1b\\"
+                    "\x1b]44600;set;id=oslo.prompt;role=prompt;layer=oslo.prompt;z={outer_z};state={st}\x1b\\"
                 );
                 self.left_uikit = true;
             }
@@ -351,25 +353,68 @@ impl PromptLayerEmitter {
                 }
                 self.last_left_shader = chrome.shader.clone();
             }
-            if caps.ext_canvas_44300 {
-                let pill_seq = build_pills("oslo.prompt", "op_", pills);
-                if pill_seq != self.last_left_pills {
-                    for i in 0..self.last_left_pill_count {
-                        let _ = write!(out, "\x1b]44300;del;id=op_{i}\x1b\\");
-                    }
-                    out.push_str(&pill_seq);
-                    self.last_left_pills = pill_seq;
-                    self.last_left_pill_count = pills.len();
+
+            if prompt_w > 0 {
+                let left_w = prompt_w.clamp(1, outer_w);
+                let left_h = prompt_rows.clamp(1, content_rows);
+                if !self.left_box_active {
+                    let _ = write!(
+                        out,
+                        "\x1b]44200;alloc;name=oslo.prompt.left;z={inner_z};pin=0;quiet=1\x1b\\"
+                    );
+                    self.left_box_active = true;
+                    self.last_left_box_cfg.clear();
+                    self.last_left_pills.clear();
                 }
+                let lcfg = build_cfg(
+                    "oslo.prompt.left",
+                    inner_z,
+                    false,
+                    0,
+                    offset_up,
+                    left_w,
+                    left_h,
+                    chrome,
+                    Some((6, 2)),
+                    true,
+                    focused,
+                    caps.ext_uikit_44600,
+                );
+                let lcfg_changed = lcfg != self.last_left_box_cfg;
+                if lcfg_changed {
+                    let _ = write!(out, "\x1b]44200;cfg;{lcfg}\x1b\\");
+                    self.last_left_box_cfg = lcfg;
+                }
+                if caps.ext_uikit_44600 && (lcfg_changed || focus_changed || !self.left_box_uikit) {
+                    let st = if focused { "focused" } else { "unfocused" };
+                    let _ = write!(
+                        out,
+                        "\x1b]44600;set;id=oslo.prompt.left;role=prompt_left;layer=oslo.prompt.left;z={inner_z};state={st}\x1b\\"
+                    );
+                    self.left_box_uikit = true;
+                }
+                if caps.ext_canvas_44300 {
+                    let pill_seq = build_pills("oslo.prompt.left", "op_", pills);
+                    if pill_seq != self.last_left_pills {
+                        for i in 0..self.last_left_pill_count {
+                            let _ = write!(out, "\x1b]44300;del;id=op_{i}\x1b\\");
+                        }
+                        out.push_str(&pill_seq);
+                        self.last_left_pills = pill_seq;
+                        self.last_left_pill_count = pills.len();
+                    }
+                }
+            } else if self.left_box_active {
+                self.free_left_box(&mut out);
             }
-        } else if self.left_active {
+        } else if self.left_active || self.left_box_active {
             self.free_left(&mut out);
         }
 
         let right_w = crate::prompt::printed_width(right_text);
         if let Some((chrome, _pills)) = right.filter(|_| right_w > 0 && cols > right_w + 1) {
             let z = chrome.z.unwrap_or(15);
-            let rx = cols.saturating_sub(right_w + 1);
+            let rx = cols.saturating_sub(right_w);
             if !self.right_active {
                 let _ = write!(
                     out,
@@ -388,6 +433,8 @@ impl PromptLayerEmitter {
                 right_w,
                 1,
                 chrome,
+                Some((6, 2)),
+                true,
                 focused,
                 caps.ext_uikit_44600,
             );
@@ -421,7 +468,7 @@ impl PromptLayerEmitter {
     /// Free all active prompt layers (`Ctrl-L`, `Ctrl-C`, submit, EOF).
     pub fn clear_all(&mut self) -> String {
         let mut out = String::new();
-        if self.left_active {
+        if self.left_active || self.left_box_active {
             self.free_left(&mut out);
         }
         if self.right_active {
@@ -431,20 +478,35 @@ impl PromptLayerEmitter {
         out
     }
 
-    fn free_left(&mut self, out: &mut String) {
+    fn free_left_box(&mut self, out: &mut String) {
         for i in 0..self.last_left_pill_count {
             let _ = write!(out, "\x1b]44300;del;id=op_{i}\x1b\\");
         }
+        if self.left_box_uikit {
+            out.push_str("\x1b]44600;del;id=oslo.prompt.left\x1b\\");
+            self.left_box_uikit = false;
+        }
+        if self.left_box_active {
+            out.push_str("\x1b]44200;free;layer=oslo.prompt.left\x1b\\");
+            self.left_box_active = false;
+        }
+        self.last_left_box_cfg.clear();
+        self.last_left_pills.clear();
+        self.last_left_pill_count = 0;
+    }
+
+    fn free_left(&mut self, out: &mut String) {
+        self.free_left_box(out);
         if self.left_uikit {
             out.push_str("\x1b]44600;del;id=oslo.prompt\x1b\\");
             self.left_uikit = false;
         }
-        out.push_str("\x1b]44200;free;layer=oslo.prompt\x1b\\");
-        self.left_active = false;
+        if self.left_active {
+            out.push_str("\x1b]44200;free;layer=oslo.prompt\x1b\\");
+            self.left_active = false;
+        }
         self.last_left_cfg.clear();
         self.last_left_shader.clear();
-        self.last_left_pills.clear();
-        self.last_left_pill_count = 0;
     }
 
     fn free_right(&mut self, out: &mut String) {
@@ -459,131 +521,10 @@ impl PromptLayerEmitter {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn build_cfg(
-    name: &str,
-    z: i16,
-    local_clip: bool,
-    rx: usize,
-    offset_up: usize,
-    rw: usize,
-    rh: usize,
-    chrome: &PromptLayerChrome,
-    focused: bool,
-    use_uikit: bool,
-) -> String {
-    let mut cfg = String::with_capacity(200);
-    let _ = write!(cfg, "layer={name};z={z};pin=0;vis=1");
-    if local_clip {
-        cfg.push_str(";local=1;clip=1");
-    }
-    let _ = write!(cfg, ";rx={rx}c;ry=cur-{offset_up}c;rw={rw}c;rh={rh}c");
-    if use_uikit {
-        cfg.push_str(";panel_a=0;backdrop_blur=0;radius=0");
-        if let Some(px) = chrome.pad_x {
-            let _ = write!(cfg, ";pad_x={px}");
-        }
-        if let Some(py) = chrome.pad_y {
-            let _ = write!(cfg, ";pad_y={py}");
-        }
-        return cfg;
-    }
-    if !chrome.panel_bg.is_empty() {
-        let _ = write!(cfg, ";panel_bg={}", chrome.panel_bg);
-    }
-    if !chrome.panel_bg2.is_empty() {
-        let _ = write!(cfg, ";panel_bg2={}", chrome.panel_bg2);
-    }
-    if !chrome.panel_grad.is_empty() {
-        let _ = write!(cfg, ";panel_grad={}", chrome.panel_grad);
-    }
-    if let Some(a) = chrome.panel_a {
-        let eff = if focused {
-            a
-        } else {
-            ((u16::from(a) * 70) / 100) as u8
-        };
-        let _ = write!(cfg, ";panel_a={eff}");
-    }
-    if let Some(b) = chrome.backdrop_blur {
-        let _ = write!(cfg, ";backdrop_blur={b}");
-    }
-    if !chrome.border.is_empty() {
-        let _ = write!(cfg, ";border={}", chrome.border);
-    }
-    if let Some(ba) = chrome.border_a {
-        let eff = if focused {
-            ba
-        } else {
-            ((u16::from(ba) * 60) / 100) as u8
-        };
-        let _ = write!(cfg, ";border_a={eff}");
-    }
-    if let Some(bw) = chrome.border_w {
-        let _ = write!(cfg, ";border_w={bw}");
-    }
-    if let Some(r) = chrome.radius {
-        let _ = write!(cfg, ";radius={r}");
-    }
-    if let Some(px) = chrome.pad_x {
-        let _ = write!(cfg, ";pad_x={px}");
-    }
-    if let Some(py) = chrome.pad_y {
-        let _ = write!(cfg, ";pad_y={py}");
-    }
-    if let Some(sb) = chrome.shadow_blur
-        && sb > 0
-    {
-        let _ = write!(cfg, ";shadow={sb}");
-    }
-    if !chrome.shadow.is_empty() {
-        let _ = write!(cfg, ";shadow_rgb={}", chrome.shadow);
-    }
-    if let Some(sa) = chrome.shadow_a {
-        let _ = write!(cfg, ";shadow_a={sa}");
-    }
-    if let Some(sx) = chrome.shadow_x {
-        let _ = write!(cfg, ";shadow_dx={sx}");
-    }
-    if let Some(sy) = chrome.shadow_y {
-        let _ = write!(cfg, ";shadow_dy={sy}");
-    }
-    cfg
-}
+#[path = "layer_fmt.rs"]
+mod layer_fmt;
 
-fn build_pills(layer: &str, prefix: &str, pills: &[PromptPillChrome]) -> String {
-    let mut out = String::new();
-    for (i, pill) in pills.iter().enumerate() {
-        if pill.len == 0 {
-            continue;
-        }
-        let _ = write!(
-            out,
-            "\x1b]44300;rect;id={prefix}{i};layer={layer};z=-1;pin=0;x={};y=0;w={};h=1",
-            pill.col, pill.len
-        );
-        if !pill.bg.is_empty() {
-            let _ = write!(out, ";fill={}", pill.bg);
-        }
-        if pill.alpha > 0 {
-            let _ = write!(out, ";fa={}", pill.alpha);
-        }
-        if pill.radius > 0 {
-            let _ = write!(out, ";r={}", pill.radius);
-        }
-        if !pill.border.is_empty() {
-            let _ = write!(out, ";stroke={}", pill.border);
-        }
-        if pill.border_a > 0 {
-            let _ = write!(out, ";sa={}", pill.border_a);
-        }
-        if pill.border_w > 0 {
-            let _ = write!(out, ";sw={}", pill.border_w);
-        }
-        out.push_str("\x1b\\");
-    }
-    out
-}
+use layer_fmt::{build_cfg, build_pills, prompt_content_dims};
 
 #[cfg(test)]
 #[path = "layer_tests.rs"]
