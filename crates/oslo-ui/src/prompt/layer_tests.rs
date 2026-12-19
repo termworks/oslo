@@ -146,7 +146,7 @@ fn emits_attached_pills_and_overlay_right_prompt() {
     ));
     assert!(seq.contains("\x1b]44200;alloc;name=oslo.prompt.right;z=15;pin=0;quiet=1\x1b\\"));
     assert!(seq.contains("local=1;clip=1;rx=75c;ry=cur-0c;rw=5c;rh=1c"));
-    assert!(seq.contains("\x1b]44201;use;layer=oslo.prompt.right;own_cursor=1\x1b\\"));
+    assert!(seq.contains("\x1b]44201;use;layer=oslo.prompt.right;own_cursor=1;ba=auto\x1b\\"));
 
     let freed = emitter.clear_all();
     assert!(freed.contains("\x1b]44300;del;id=op_0\x1b\\"));
