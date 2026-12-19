@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.10.14] - 2026-12-19
+
+### <!-- 1 -->🐛 Bug Fixes
+
+- Close async focus redraw race
+
 ## [0.10.13] - 2026-12-19
 
 ### <!-- 1 -->🐛 Bug Fixes
