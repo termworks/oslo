@@ -70,7 +70,6 @@ pub(super) fn build_cfg(
     chrome: &PromptLayerChrome,
     pad_override: Option<(u8, u8)>,
     inner_box: bool,
-    focused: bool,
     use_uikit: bool,
 ) -> String {
     let mut cfg = String::with_capacity(200);
@@ -101,12 +100,7 @@ pub(super) fn build_cfg(
         let _ = write!(cfg, ";panel_grad={}", chrome.panel_grad);
     }
     if let Some(a) = chrome.panel_a {
-        let eff = if focused {
-            a
-        } else {
-            ((u16::from(a) * 70) / 100) as u8
-        };
-        let _ = write!(cfg, ";panel_a={eff}");
+        let _ = write!(cfg, ";panel_a={a}");
     }
     if !inner_box && let Some(b) = chrome.backdrop_blur {
         let _ = write!(cfg, ";backdrop_blur={b}");
@@ -115,12 +109,7 @@ pub(super) fn build_cfg(
         let _ = write!(cfg, ";border={}", chrome.border);
     }
     if let Some(ba) = chrome.border_a {
-        let eff = if focused {
-            ba
-        } else {
-            ((u16::from(ba) * 60) / 100) as u8
-        };
-        let _ = write!(cfg, ";border_a={eff}");
+        let _ = write!(cfg, ";border_a={ba}");
     }
     if let Some(bw) = chrome.border_w {
         let _ = write!(cfg, ";border_w={bw}");

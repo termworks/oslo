@@ -95,8 +95,10 @@ fn emits_exact_cur_anchor_and_suppresses_unchanged_frames() {
         Some(&left),
         None,
     );
-    assert!(unfocused.contains("dur=120ms;ease=ease-out"));
-    assert!(unfocused.contains("panel_a=50"));
+    assert!(
+        unfocused.is_empty(),
+        "focus loss keeps prompt chrome unchanged"
+    );
 
     let cleared = emitter.clear_all();
     assert!(cleared.contains("\x1b]44200;free;layer=oslo.prompt.left\x1b\\"));
@@ -201,10 +203,9 @@ fn uikit_focus_transition_updates_prompt_states() {
         Some(&right),
     );
     assert!(
-        f2.contains("44600;set;id=oslo.prompt;role=prompt;layer=oslo.prompt;z=-18;state=unfocused")
+        f2.is_empty(),
+        "focus loss keeps uikit prompt state unchanged"
     );
-    assert!(f2.contains("44600;set;id=oslo.prompt.left;role=prompt_left;layer=oslo.prompt.left;z=-14;state=unfocused"));
-    assert!(f2.contains("44600;set;id=oslo.prompt.right;role=prompt_right;layer=oslo.prompt.right;z=15;state=unfocused"));
 
     let f3 = emitter.sync_with_resolved(
         &caps,
