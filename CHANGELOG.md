@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.10.15] - 2026-12-19
+
+### <!-- 0 -->⛰️  Features
+
+- Nest left and right boxes in bar
+
 ## [0.10.14] - 2026-12-19
 
 ### <!-- 1 -->🐛 Bug Fixes
