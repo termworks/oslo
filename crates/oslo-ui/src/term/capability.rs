@@ -297,32 +297,35 @@ impl Capabilities {
         let Some(raw) = existing.map(str::trim).filter(|s| !s.is_empty()) else {
             return self.ext_osc_env_value();
         };
-        if raw.split(',').any(|tok| tok.trim().starts_with("44200:")) {
-            return None;
-        }
+        let has_code = |code: &str| {
+            raw.split(',')
+                .any(|e| e.trim().split(':').next() == Some(code))
+        };
         let mut out = String::from(raw);
+        let mut added = false;
         for tok in [
             "44000:1", "44102:1", "44200:1", "44201:1", "44202:1", "44203:1",
         ] {
             let code = tok.split(':').next().unwrap_or("");
-            if !raw
-                .split(',')
-                .any(|e| e.trim().split(':').next() == Some(code))
-            {
+            if !has_code(code) {
                 out.push(',');
                 out.push_str(tok);
+                added = true;
             }
         }
-        if self.ext_canvas_44300 && !raw.split(',').any(|e| e.trim().starts_with("44300:")) {
+        if self.ext_canvas_44300 && !has_code("44300") {
             out.push_str(",44300:1");
+            added = true;
         }
-        if self.ext_layer_shaders_44205 && !raw.split(',').any(|e| e.trim().starts_with("44205:")) {
+        if self.ext_layer_shaders_44205 && !has_code("44205") {
             out.push_str(",44205:1");
+            added = true;
         }
-        if self.ext_uikit_44600 && !raw.split(',').any(|e| e.trim().starts_with("44600:")) {
+        if self.ext_uikit_44600 && !has_code("44600") {
             out.push_str(",44600:1");
+            added = true;
         }
-        Some(out)
+        added.then_some(out)
     }
 
     /// Stable diagnostic data with no environment reads or terminal queries.
