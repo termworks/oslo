@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.10.17] - 2026-12-19
+
+### <!-- 1 -->🐛 Bug Fixes
+
+- Exclude trailing sigil from box
+
 ## [0.10.16] - 2026-12-19
 
 ### <!-- 1 -->🐛 Bug Fixes

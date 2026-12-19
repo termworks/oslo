@@ -3,10 +3,10 @@
 use super::{PromptLayerChrome, PromptPillChrome};
 use std::fmt::Write as _;
 
-fn ends_with_visible_space(s: &str) -> bool {
+fn strip_ansi(s: &str) -> String {
     let bytes = s.as_bytes();
+    let mut out = String::with_capacity(s.len());
     let mut i = 0;
-    let mut last_byte = None;
     while i < bytes.len() {
         if bytes[i] == 0x1b && i + 1 < bytes.len() {
             match bytes[i + 1] {
@@ -38,10 +38,26 @@ fn ends_with_visible_space(s: &str) -> bool {
                 _ => {}
             }
         }
-        last_byte = Some(bytes[i]);
-        i += 1;
+        let ch = s[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
     }
-    last_byte == Some(b' ')
+    out
+}
+
+fn trim_trailing_prompt_sigil(plain: &str) -> Option<&str> {
+    let t = plain.trim_end_matches(' ');
+    let last = t.chars().next_back()?;
+    if !matches!(last, '$' | 'λ' | '#' | '❯' | '›' | '>') {
+        return None;
+    }
+    let before_sigil = &t[..t.len() - last.len_utf8()];
+    let before_ws = before_sigil.trim_end_matches(' ');
+    let body = before_ws.strip_suffix('|').unwrap_or(before_sigil);
+    if body.trim().is_empty() {
+        return None;
+    }
+    Some(body)
 }
 
 pub(super) fn prompt_content_dims(prompt: &str) -> (usize, usize) {
@@ -49,8 +65,10 @@ pub(super) fn prompt_content_dims(prompt: &str) -> (usize, usize) {
     let mut rows = 0usize;
     for line in prompt.split('\n') {
         rows += 1;
-        let mut w = crate::prompt::printed_width(line);
-        if w > 1 && ends_with_visible_space(line) {
+        let plain = strip_ansi(line);
+        let eff = trim_trailing_prompt_sigil(&plain).unwrap_or(plain.as_str());
+        let mut w = crate::prompt::printed_width(eff);
+        if eff == plain.as_str() && w > 1 && plain.ends_with(' ') {
             w -= 1;
         }
         max_w = max_w.max(w);
