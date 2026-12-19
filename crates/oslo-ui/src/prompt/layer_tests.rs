@@ -46,7 +46,7 @@ fn emits_exact_cur_anchor_and_suppresses_unchanged_frames() {
     assert!(first.contains("layer=oslo.prompt;z=-18;pin=0;vis=1;rx=0c;ry=cur-0c;rw=80c;rh=1c"));
     assert!(first.contains("backdrop_blur=18"));
     assert!(first.contains("\x1b]44200;alloc;name=oslo.prompt.left;z=-14;pin=0;quiet=1\x1b\\"));
-    assert!(first.contains("layer=oslo.prompt.left;z=-14;pin=0;vis=1;rx=0c;ry=cur-0c;rw=9c;rh=1c"));
+    assert!(first.contains("layer=oslo.prompt.left;z=-14;pin=0;vis=1;rx=0c;ry=cur-0c;rw=6c;rh=1c"));
 
     let same = emitter.sync_with_resolved(
         &caps,
@@ -81,7 +81,7 @@ fn emits_exact_cur_anchor_and_suppresses_unchanged_frames() {
     assert!(!second.contains("44200;alloc"));
     assert!(second.contains("layer=oslo.prompt;z=-18;pin=0;vis=1;rx=0c;ry=cur-1c;rw=80c;rh=2c"));
     assert!(
-        second.contains("layer=oslo.prompt.left;z=-14;pin=0;vis=1;rx=0c;ry=cur-1c;rw=9c;rh=1c")
+        second.contains("layer=oslo.prompt.left;z=-14;pin=0;vis=1;rx=0c;ry=cur-1c;rw=6c;rh=1c")
     );
 
     let unfocused = emitter.sync_with_resolved(
