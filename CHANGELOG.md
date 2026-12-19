@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.10.13] - 2026-12-19
+
+### <!-- 1 -->🐛 Bug Fixes
+
+- Upgrade 44600 caps on env sync
+
 ## [0.10.12] - 2026-12-18
 
 ### <!-- 1 -->🐛 Bug Fixes
