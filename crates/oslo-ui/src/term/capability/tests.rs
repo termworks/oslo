@@ -145,5 +145,20 @@ fn merged_ext_osc_env_upgrades_missing_44200_and_preserves_existing_tokens() {
     assert!(merged.contains("44200:1"));
     assert!(merged.contains("44300:1"));
     assert!(merged.contains("44205:1"));
-    assert!(caps.merged_ext_osc_env(Some("44000:1,44200:1")).is_none());
+    assert!(
+        caps.merged_ext_osc_env(Some(
+            "44000:1,44102:1,44200:1,44201:1,44202:1,44203:1,44300:1,44205:1"
+        ))
+        .is_none()
+    );
+    let with_uikit = caps.with_verified(Verified {
+        ext_uikit_44600: true,
+        ..Verified::default()
+    });
+    let upgraded = with_uikit
+        .merged_ext_osc_env(Some(
+            "44000:1,44102:1,44200:1,44201:1,44202:1,44203:1,44300:1,44205:1",
+        ))
+        .unwrap();
+    assert!(upgraded.contains("44600:1"));
 }

@@ -215,6 +215,7 @@ pub struct PromptLayerEmitter {
     left_uikit: bool,
     right_uikit: bool,
     cached_slot_gen: u64,
+    cached_caps_key: u8,
     cached_left: Option<(PromptLayerChrome, Vec<PromptPillChrome>)>,
     cached_right: Option<(PromptLayerChrome, Vec<PromptPillChrome>)>,
     last_left_cfg: String,
@@ -243,10 +244,12 @@ impl PromptLayerEmitter {
     ) -> String {
         let caps = capability::snapshot();
         let slot_gen = SLOT_GEN.load(Ordering::Acquire);
-        if self.cached_slot_gen != slot_gen {
+        let caps_key = u8::from(caps.ext_layers_44200) | (u8::from(caps.ext_uikit_44600) << 1);
+        if self.cached_slot_gen != slot_gen || self.cached_caps_key != caps_key {
             self.cached_left = resolve_left(caps);
             self.cached_right = resolve_right_overlay(caps);
             self.cached_slot_gen = slot_gen;
+            self.cached_caps_key = caps_key;
         }
         let left = self.cached_left.take();
         let right = self.cached_right.take();
