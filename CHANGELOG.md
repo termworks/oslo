@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.10.19] - 2026-12-19
+
+### <!-- 1 -->🐛 Bug Fixes
+
+- Tighten outer prompt box padding
+
 ## [0.10.18] - 2026-12-19
 
 ### <!-- 1 -->🐛 Bug Fixes
