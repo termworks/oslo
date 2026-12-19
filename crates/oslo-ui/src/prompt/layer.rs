@@ -441,7 +441,7 @@ impl PromptLayerEmitter {
             if right_text != self.last_right_text {
                 let _ = write!(
                     out,
-                    "\x1b]44201;use;layer=oslo.prompt.right;own_cursor=1\x1b\\\x1b[H\x1b[2K{right_text}\x1b[0m\x1b]44201;end\x1b\\"
+                    "\x1b]44201;use;layer=oslo.prompt.right;own_cursor=1;ba=auto\x1b\\\x1b[H\x1b[2K{right_text}\x1b[0m\x1b]44201;end\x1b\\"
                 );
                 self.last_right_text = right_text.to_string();
             }

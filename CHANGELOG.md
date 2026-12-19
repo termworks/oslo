@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.10.18] - 2026-12-19
+
+### <!-- 1 -->🐛 Bug Fixes
+
+- Emit ba=auto on right prompt layer
+
 ## [0.10.17] - 2026-12-19
 
 ### <!-- 1 -->🐛 Bug Fixes
