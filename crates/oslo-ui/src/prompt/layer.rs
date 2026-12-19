@@ -295,8 +295,8 @@ impl PromptLayerEmitter {
             let inner_z = chrome.z.map_or(-14, |z| (z + 2).min(-1));
             let outer_w = cols.max(1);
             let outer_pad = (
-                chrome.pad_x.unwrap_or(10).max(10),
-                chrome.pad_y.unwrap_or(5).max(5),
+                chrome.pad_x.unwrap_or(4).min(4),
+                chrome.pad_y.unwrap_or(2).min(2),
             );
             if !self.left_active {
                 let _ = write!(
