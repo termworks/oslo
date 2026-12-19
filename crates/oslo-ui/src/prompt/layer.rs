@@ -228,7 +228,6 @@ pub struct PromptLayerEmitter {
     last_left_pill_count: usize,
     last_right_cfg: String,
     last_right_text: String,
-    last_focused: Option<bool>,
 }
 
 impl PromptLayerEmitter {
@@ -282,15 +281,13 @@ impl PromptLayerEmitter {
         lead: usize,
         prompt_text: &str,
         right_text: &str,
-        focused: bool,
+        _focused: bool,
         left: Option<&(PromptLayerChrome, Vec<PromptPillChrome>)>,
         right: Option<&(PromptLayerChrome, Vec<PromptPillChrome>)>,
     ) -> String {
         let mut out = String::new();
         let content_rows = placed.rows.saturating_sub(lead).max(1);
         let offset_up = placed.cursor_row.saturating_sub(lead);
-        let focus_changed = self.last_focused.is_some_and(|prev| prev != focused);
-        self.last_focused = Some(focused);
         let (prompt_w, prompt_rows) = prompt_content_dims(prompt_text);
 
         if let Some((chrome, pills)) = left {
@@ -321,23 +318,17 @@ impl PromptLayerEmitter {
                 chrome,
                 Some(outer_pad),
                 false,
-                focused,
                 caps.ext_uikit_44600,
             );
             let cfg_changed = cfg != self.last_left_cfg;
             if cfg_changed {
-                if focus_changed {
-                    let _ = write!(out, "\x1b]44200;cfg;{cfg};dur=120ms;ease=ease-out\x1b\\");
-                } else {
-                    let _ = write!(out, "\x1b]44200;cfg;{cfg}\x1b\\");
-                }
+                let _ = write!(out, "\x1b]44200;cfg;{cfg}\x1b\\");
                 self.last_left_cfg = cfg;
             }
-            if caps.ext_uikit_44600 && (cfg_changed || focus_changed || !self.left_uikit) {
-                let st = if focused { "focused" } else { "unfocused" };
+            if caps.ext_uikit_44600 && (cfg_changed || !self.left_uikit) {
                 let _ = write!(
                     out,
-                    "\x1b]44600;set;id=oslo.prompt;role=prompt;layer=oslo.prompt;z={outer_z};state={st}\x1b\\"
+                    "\x1b]44600;set;id=oslo.prompt;role=prompt;layer=oslo.prompt;z={outer_z};state=focused\x1b\\"
                 );
                 self.left_uikit = true;
             }
@@ -377,7 +368,6 @@ impl PromptLayerEmitter {
                     chrome,
                     Some((6, 2)),
                     true,
-                    focused,
                     caps.ext_uikit_44600,
                 );
                 let lcfg_changed = lcfg != self.last_left_box_cfg;
@@ -385,11 +375,10 @@ impl PromptLayerEmitter {
                     let _ = write!(out, "\x1b]44200;cfg;{lcfg}\x1b\\");
                     self.last_left_box_cfg = lcfg;
                 }
-                if caps.ext_uikit_44600 && (lcfg_changed || focus_changed || !self.left_box_uikit) {
-                    let st = if focused { "focused" } else { "unfocused" };
+                if caps.ext_uikit_44600 && (lcfg_changed || !self.left_box_uikit) {
                     let _ = write!(
                         out,
-                        "\x1b]44600;set;id=oslo.prompt.left;role=prompt_left;layer=oslo.prompt.left;z={inner_z};state={st}\x1b\\"
+                        "\x1b]44600;set;id=oslo.prompt.left;role=prompt_left;layer=oslo.prompt.left;z={inner_z};state=focused\x1b\\"
                     );
                     self.left_box_uikit = true;
                 }
@@ -435,7 +424,6 @@ impl PromptLayerEmitter {
                 chrome,
                 Some((6, 2)),
                 true,
-                focused,
                 caps.ext_uikit_44600,
             );
             let cfg_changed = cfg != self.last_right_cfg;
@@ -443,11 +431,10 @@ impl PromptLayerEmitter {
                 let _ = write!(out, "\x1b]44200;cfg;{cfg}\x1b\\");
                 self.last_right_cfg = cfg;
             }
-            if caps.ext_uikit_44600 && (cfg_changed || focus_changed || !self.right_uikit) {
-                let st = if focused { "focused" } else { "unfocused" };
+            if caps.ext_uikit_44600 && (cfg_changed || !self.right_uikit) {
                 let _ = write!(
                     out,
-                    "\x1b]44600;set;id=oslo.prompt.right;role=prompt_right;layer=oslo.prompt.right;z={z};state={st}\x1b\\"
+                    "\x1b]44600;set;id=oslo.prompt.right;role=prompt_right;layer=oslo.prompt.right;z={z};state=focused\x1b\\"
                 );
                 self.right_uikit = true;
             }
@@ -474,7 +461,6 @@ impl PromptLayerEmitter {
         if self.right_active {
             self.free_right(&mut out);
         }
-        self.last_focused = None;
         out
     }
 
