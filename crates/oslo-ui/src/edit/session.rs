@@ -336,8 +336,8 @@ pub fn read_line(
     let mut layers = crate::prompt::layer::PromptLayerEmitter::new();
     let mut repaint = true;
     // Rendered once up front, then only when an input to it has moved.
-    let (mut prompt, mut right) = render();
     let mut seen = crate::prompt::generation();
+    let (mut prompt, mut right) = render();
 
     loop {
         if let Some(mode) = session.mode()
@@ -405,7 +405,10 @@ pub fn read_line(
 
         // Anything that is not an ordinary key redraws; only `Step::Continue` below may say no.
         repaint = true;
-        let Some(input) = next_input(&mut keys, &mut idle) else {
+        if crate::prompt::generation() != seen || crate::prompt::tick_due() {
+            continue;
+        }
+        let Some(input) = next_input(&mut keys, &mut idle, seen) else {
             return Outcome::Eof;
         };
         let key = match input {

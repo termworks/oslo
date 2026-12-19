@@ -19,7 +19,11 @@ use crate::term::{InputEvent, Keys};
 ///
 /// `reported` is what stops it firing over and over: idleness is a state you enter once, not a
 /// tick. It resets the moment a key arrives, so walking away twice reports twice.
-pub(super) fn next_input(keys: &mut Keys, reported: &mut bool) -> Option<InputEvent> {
+pub(super) fn next_input(
+    keys: &mut Keys,
+    reported: &mut bool,
+    prompt_seen: u64,
+) -> Option<InputEvent> {
     let seconds = crate::settings::current().misc.idle_timeout;
     let idle_hook = seconds != 0
         && (oslo_base::hooks::watched(oslo_base::hooks::at::IDLE_TIMEOUT)
@@ -28,8 +32,11 @@ pub(super) fn next_input(keys: &mut Keys, reported: &mut bool) -> Option<InputEv
     // prompt is rebuilt off this thread, and a wait with no deadline cannot notice it finishing —
     // so the fresh prompt sat in the cache until the next keystroke, and the prompt on screen went
     // on describing the command before last.
+    if crate::prompt::generation() != prompt_seen {
+        return Some(InputEvent::Refreshed);
+    }
     if !idle_hook && !crate::pending::waiting() {
-        return keys.read_event();
+        return note_input_focus(keys.read_event());
     }
 
     // Short enough that a prompt lands as soon as it exists, long enough to be nothing: this only
@@ -39,6 +46,9 @@ pub(super) fn next_input(keys: &mut Keys, reported: &mut bool) -> Option<InputEv
     let seen = crate::pending::generation();
     let mut waited: i64 = 0;
     loop {
+        if crate::prompt::generation() != prompt_seen {
+            return Some(InputEvent::Refreshed);
+        }
         let refreshing = crate::pending::waiting();
         let slice = match (refreshing, idle_hook) {
             // Never longer than the moment somebody asked for a turn at, so a provider's debounce
@@ -60,7 +70,10 @@ pub(super) fn next_input(keys: &mut Keys, reported: &mut bool) -> Option<InputEv
                 // not a key and nothing binds it.
                 // A turn was asked for and its moment has come — a debounce expiring, which is a
                 // redraw rather than a key: the frame asks the providers again on the way past.
-                if crate::pending::generation() != seen || crate::pending::due() {
+                if crate::pending::generation() != seen
+                    || crate::prompt::generation() != prompt_seen
+                    || crate::pending::due()
+                {
                     return Some(InputEvent::Refreshed);
                 }
                 waited = waited.saturating_add(slice as i64);

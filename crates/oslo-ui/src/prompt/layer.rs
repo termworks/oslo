@@ -153,6 +153,11 @@ pub fn publish_slot(slot: &str, meta: Option<PromptSlotMeta>) {
     }
 }
 
+/// Monotonic generation bumped whenever prompt layer/pill metadata changes.
+pub fn slot_generation() -> u64 {
+    SLOT_GEN.load(Ordering::Acquire)
+}
+
 /// Clear published slot metadata (used in tests and on reset).
 pub fn clear_slots() {
     if let Ok(mut guard) = store().lock()

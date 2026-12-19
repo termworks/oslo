@@ -334,6 +334,12 @@ pub fn render_slot(slot: &str, spec: &Spec, ctx: &Context) -> Option<String> {
         publish_cached_meta(slot, &key);
         return Some(text);
     }
+    let focus_changed = ran_at()
+        .lock()
+        .ok()
+        .and_then(|at| at.get(&key).map(|(_, prev_sig, _)| prev_sig != &sig))
+        .unwrap_or(false)
+        && sig.iter().any(|s| s.contains("focused="));
     running_at(&key, sig.clone());
     // **One frame per run, and only for a run that happens.** Counted here rather than beside the
     // substitution so a prompt with three arguments does not advance a spinner three glyphs, and
@@ -375,6 +381,7 @@ pub fn render_slot(slot: &str, spec: &Spec, ctx: &Context) -> Option<String> {
         // is drawn either way — and the deadline is no longer spent to reach it. A tool that
         // becomes fast again clears the mark on its next answer, so this recovers on its own.
         if known_slow(&key)
+            && !focus_changed
             && let Some(text) = previous
         {
             let _ = spawn(
@@ -445,10 +452,12 @@ fn spawn(
     oslo_ui::prompt::refresh_started();
     std::thread::spawn(move || {
         let previous = remembered(&key);
+        let prev_slot_gen = oslo_ui::prompt::layer::slot_generation();
         let out = run(&command, &args, Duration::from_secs(10))
             .map(|raw| absorb(&slot, &key, raw, horizon, sig));
         if let Some(fresh) = out.clone() {
-            let changed = previous.as_deref() != Some(fresh.as_str());
+            let changed = previous.as_deref() != Some(fresh.as_str())
+                || oslo_ui::prompt::layer::slot_generation() != prev_slot_gen;
             // **An answer that arrives after the prompt was drawn still gets shown.**
             //
             // Without this, a tool slower than its deadline could never be seen for the command
