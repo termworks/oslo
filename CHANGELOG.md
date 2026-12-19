@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.10.16] - 2026-12-19
+
+### <!-- 1 -->🐛 Bug Fixes
+
+- Keep prompt colors on focus loss
+
 ## [0.10.15] - 2026-12-19
 
 ### <!-- 0 -->⛰️  Features
