@@ -97,6 +97,8 @@ fn parse_chrome(val: &serde_json::Value) -> Option<PromptLayerChrome> {
     Some(PromptLayerChrome {
         enabled,
         mode: json_str(val, "mode"),
+        role: json_str(val, "role"),
+        decor: json_str(val, "decor"),
         width: json_str(val, "width"),
         z: json_i16(val, "z"),
         panel_bg: json_str(val, "panel_bg"),

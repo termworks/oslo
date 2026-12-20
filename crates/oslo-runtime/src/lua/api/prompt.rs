@@ -176,6 +176,8 @@ fn apply_layer_config(value: &Value) {
             let chrome = PromptLayerChrome {
                 enabled: !matches!(t.get_str("enabled"), Value::Bool(false)),
                 mode: str_of("layer_mode"),
+                role: str_of("role"),
+                decor: str_of("decor"),
                 width: str_of("width"),
                 z: i16_of("z"),
                 panel_bg: str_of("panel_bg"),

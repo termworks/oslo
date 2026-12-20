@@ -155,6 +155,60 @@ pub(super) fn build_cfg(
     cfg
 }
 
+/// Build an `OSC 44600;set` payload carrying the semantic role plus any explicit chrome overrides.
+pub(super) fn build_uikit_set(
+    id: &str,
+    default_role: &str,
+    layer: &str,
+    z: i16,
+    chrome: &PromptLayerChrome,
+) -> String {
+    let role = if chrome.role.is_empty() {
+        default_role
+    } else {
+        chrome.role.as_str()
+    };
+    let mut uk = String::with_capacity(160);
+    let _ = write!(uk, "set;id={id};role={role};layer={layer};z={z};state=focused");
+    if !chrome.panel_bg.is_empty() {
+        let _ = write!(uk, ";bg={}", chrome.panel_bg);
+    }
+    if let Some(a) = chrome.panel_a {
+        let _ = write!(uk, ";panel_a={a}");
+    }
+    if let Some(b) = chrome.backdrop_blur {
+        let _ = write!(uk, ";blur={b}");
+    }
+    if !chrome.border.is_empty() {
+        let _ = write!(uk, ";border={}", chrome.border);
+    }
+    if let Some(ba) = chrome.border_a {
+        let _ = write!(uk, ";border_a={ba}");
+    }
+    if let Some(bw) = chrome.border_w {
+        let _ = write!(uk, ";border_w={bw}");
+    }
+    if let Some(r) = chrome.radius {
+        let _ = write!(uk, ";radius={r}");
+    }
+    if let Some(px) = chrome.pad_x {
+        let _ = write!(uk, ";pad_x={px}");
+    }
+    if let Some(py) = chrome.pad_y {
+        let _ = write!(uk, ";pad_y={py}");
+    }
+    if let Some(sb) = chrome.shadow_blur {
+        let _ = write!(uk, ";shadow={sb}");
+    }
+    if let Some(sa) = chrome.shadow_a {
+        let _ = write!(uk, ";shadow_a={sa}");
+    }
+    if !chrome.decor.is_empty() {
+        let _ = write!(uk, ";decor={}", chrome.decor);
+    }
+    uk
+}
+
 pub(super) fn build_pills(layer: &str, prefix: &str, pills: &[PromptPillChrome]) -> String {
     let mut out = String::new();
     for (i, pill) in pills.iter().enumerate() {
