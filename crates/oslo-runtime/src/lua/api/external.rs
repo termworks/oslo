@@ -334,12 +334,14 @@ pub fn render_slot(slot: &str, spec: &Spec, ctx: &Context) -> Option<String> {
         publish_cached_meta(slot, &key);
         return Some(text);
     }
-    let focus_changed = ran_at()
+    let urgent_changed = ran_at()
         .lock()
         .ok()
-        .and_then(|at| at.get(&key).map(|(_, prev_sig, _)| prev_sig != &sig))
-        .unwrap_or(false)
-        && sig.iter().any(|s| s.contains("focused="));
+        .and_then(|at| {
+            at.get(&key)
+                .map(|(_, prev_sig, _)| urgent_sig_changed(prev_sig, &sig))
+        })
+        .unwrap_or(false);
     running_at(&key, sig.clone());
     // **One frame per run, and only for a run that happens.** Counted here rather than beside the
     // substitution so a prompt with three arguments does not advance a spinner three glyphs, and
@@ -368,20 +370,9 @@ pub fn render_slot(slot: &str, spec: &Spec, ctx: &Context) -> Option<String> {
         // already declares.
         let previous = remembered(&key);
 
-        // **A deadline that has already been missed is not waited for again.**
-        //
-        // The wait above is only worth making while there is a chance of a fresh answer. A tool
-        // that reliably takes longer than its deadline — `hexe shp prompt` at ~33 ms against a
-        // 10 ms one — loses that bet every time, and the shell pays the full deadline before
-        // drawing exactly the answer it already had. Two prompts, left and right, made that
-        // `2 × timeout_ms` on every command for nothing.
-        //
-        // So the first miss is remembered, and after it this returns the last answer immediately
-        // and lets the background run refresh it. The outcome is identical — the same cached text
-        // is drawn either way — and the deadline is no longer spent to reach it. A tool that
-        // becomes fast again clears the mark on its next answer, so this recovers on its own.
+        // Skip waiting on tools that already missed their deadline unless focus or vi mode changed.
         if known_slow(&key)
-            && !focus_changed
+            && !urgent_changed
             && let Some(text) = previous
         {
             let _ = spawn(
@@ -589,6 +580,14 @@ pub(crate) fn run(command: &str, args: &[String], timeout: Duration) -> Option<S
         }
     };
     Some(text.trim_end_matches('\n').to_string())
+}
+
+fn urgent_sig_changed(prev: &[String], next: &[String]) -> bool {
+    fn pick<'a>(sig: &'a [String], needle: &str) -> Option<&'a str> {
+        sig.iter().find(|s| s.contains(needle)).map(String::as_str)
+    }
+    pick(prev, "focused=") != pick(next, "focused=")
+        || pick(prev, "vimode=") != pick(next, "vimode=")
 }
 
 #[cfg(test)]
