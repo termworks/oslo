@@ -17,13 +17,49 @@ pub enum PromptLayerMode {
     Off,
 }
 
+/// Explicit opt-in overrides for `OSC 44600` (from `layer.uikit = { ... }`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PromptUikitOverrides {
+    pub role: String,
+    pub decor: String,
+    pub bg: String,
+    pub panel_a: Option<u8>,
+    pub blur: Option<u8>,
+    pub border: String,
+    pub border_a: Option<u8>,
+    pub border_w: Option<u8>,
+    pub radius: Option<u8>,
+    pub pad_x: Option<u8>,
+    pub pad_y: Option<u8>,
+    pub shadow: Option<u8>,
+    pub shadow_a: Option<u8>,
+}
+
+impl PromptUikitOverrides {
+    fn merge_defaults(&self, defaults: &Self) -> Self {
+        Self {
+            role: pick_str(&self.role, &defaults.role),
+            decor: pick_str(&self.decor, &defaults.decor),
+            bg: pick_str(&self.bg, &defaults.bg),
+            panel_a: self.panel_a.or(defaults.panel_a),
+            blur: self.blur.or(defaults.blur),
+            border: pick_str(&self.border, &defaults.border),
+            border_a: self.border_a.or(defaults.border_a),
+            border_w: self.border_w.or(defaults.border_w),
+            radius: self.radius.or(defaults.radius),
+            pad_x: self.pad_x.or(defaults.pad_x),
+            pad_y: self.pad_y.or(defaults.pad_y),
+            shadow: self.shadow.or(defaults.shadow),
+            shadow_a: self.shadow_a.or(defaults.shadow_a),
+        }
+    }
+}
+
 /// Visual chrome fields for a prompt layer card.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PromptLayerChrome {
     pub enabled: bool,
     pub mode: String,
-    pub role: String,
-    pub decor: String,
     pub width: String,
     pub z: Option<i16>,
     pub panel_bg: String,
@@ -43,6 +79,7 @@ pub struct PromptLayerChrome {
     pub shadow_y: Option<i8>,
     pub shadow_blur: Option<u8>,
     pub shader: String,
+    pub uikit: PromptUikitOverrides,
 }
 
 impl PromptLayerChrome {
@@ -54,8 +91,6 @@ impl PromptLayerChrome {
         Self {
             enabled: self.enabled || defaults.enabled,
             mode: pick_str(&self.mode, &defaults.mode),
-            role: pick_str(&self.role, &defaults.role),
-            decor: pick_str(&self.decor, &defaults.decor),
             width: pick_str(&self.width, &defaults.width),
             z: self.z.or(defaults.z),
             panel_bg: pick_str(&self.panel_bg, &defaults.panel_bg),
@@ -75,6 +110,7 @@ impl PromptLayerChrome {
             shadow_y: self.shadow_y.or(defaults.shadow_y),
             shadow_blur: self.shadow_blur.or(defaults.shadow_blur),
             shader: pick_str(&self.shader, &defaults.shader),
+            uikit: self.uikit.merge_defaults(&defaults.uikit),
         }
     }
 }
@@ -327,7 +363,13 @@ impl PromptLayerEmitter {
                 self.last_left_cfg = cfg;
             }
             if caps.ext_uikit_44600 {
-                let uk = build_uikit_set("oslo.prompt", "prompt", "oslo.prompt", outer_z, chrome);
+                let uk = build_uikit_set(
+                    "oslo.prompt",
+                    "prompt",
+                    "oslo.prompt",
+                    outer_z,
+                    &chrome.uikit,
+                );
                 if cfg_changed || !self.left_uikit || uk != self.last_left_uikit {
                     let _ = write!(out, "\x1b]44600;{uk}\x1b\\");
                     self.last_left_uikit = uk;
@@ -437,7 +479,7 @@ impl PromptLayerEmitter {
                     "prompt_right",
                     "oslo.prompt.right",
                     z,
-                    chrome,
+                    &chrome.uikit,
                 );
                 if cfg_changed || !self.right_uikit || uk != self.last_right_uikit {
                     let _ = write!(out, "\x1b]44600;{uk}\x1b\\");

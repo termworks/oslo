@@ -1,6 +1,6 @@
 //! Geometry and OSC formatting helpers for prompt layers.
 
-use super::{PromptLayerChrome, PromptPillChrome};
+use super::{PromptLayerChrome, PromptPillChrome, PromptUikitOverrides};
 use std::fmt::Write as _;
 
 fn strip_ansi(s: &str) -> String {
@@ -155,56 +155,56 @@ pub(super) fn build_cfg(
     cfg
 }
 
-/// Build an `OSC 44600;set` payload carrying the semantic role plus any explicit chrome overrides.
+/// Build an `OSC 44600;set` payload carrying the semantic role plus any explicit `layer.uikit` overrides.
 pub(super) fn build_uikit_set(
     id: &str,
     default_role: &str,
     layer: &str,
     z: i16,
-    chrome: &PromptLayerChrome,
+    uikit: &PromptUikitOverrides,
 ) -> String {
-    let role = if chrome.role.is_empty() {
+    let role = if uikit.role.is_empty() {
         default_role
     } else {
-        chrome.role.as_str()
+        uikit.role.as_str()
     };
     let mut uk = String::with_capacity(160);
     let _ = write!(uk, "set;id={id};role={role};layer={layer};z={z};state=focused");
-    if !chrome.panel_bg.is_empty() {
-        let _ = write!(uk, ";bg={}", chrome.panel_bg);
+    if !uikit.bg.is_empty() {
+        let _ = write!(uk, ";bg={}", uikit.bg);
     }
-    if let Some(a) = chrome.panel_a {
+    if let Some(a) = uikit.panel_a {
         let _ = write!(uk, ";panel_a={a}");
     }
-    if let Some(b) = chrome.backdrop_blur {
+    if let Some(b) = uikit.blur {
         let _ = write!(uk, ";blur={b}");
     }
-    if !chrome.border.is_empty() {
-        let _ = write!(uk, ";border={}", chrome.border);
+    if !uikit.border.is_empty() {
+        let _ = write!(uk, ";border={}", uikit.border);
     }
-    if let Some(ba) = chrome.border_a {
+    if let Some(ba) = uikit.border_a {
         let _ = write!(uk, ";border_a={ba}");
     }
-    if let Some(bw) = chrome.border_w {
+    if let Some(bw) = uikit.border_w {
         let _ = write!(uk, ";border_w={bw}");
     }
-    if let Some(r) = chrome.radius {
+    if let Some(r) = uikit.radius {
         let _ = write!(uk, ";radius={r}");
     }
-    if let Some(px) = chrome.pad_x {
+    if let Some(px) = uikit.pad_x {
         let _ = write!(uk, ";pad_x={px}");
     }
-    if let Some(py) = chrome.pad_y {
+    if let Some(py) = uikit.pad_y {
         let _ = write!(uk, ";pad_y={py}");
     }
-    if let Some(sb) = chrome.shadow_blur {
+    if let Some(sb) = uikit.shadow {
         let _ = write!(uk, ";shadow={sb}");
     }
-    if let Some(sa) = chrome.shadow_a {
+    if let Some(sa) = uikit.shadow_a {
         let _ = write!(uk, ";shadow_a={sa}");
     }
-    if !chrome.decor.is_empty() {
-        let _ = write!(uk, ";decor={}", chrome.decor);
+    if !uikit.decor.is_empty() {
+        let _ = write!(uk, ";decor={}", uikit.decor);
     }
     uk
 }

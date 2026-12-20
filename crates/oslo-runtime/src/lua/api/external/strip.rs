@@ -17,7 +17,9 @@
 //! Anything that is not a filmstrip is the prompt itself, exactly as before — see [`absorb`].
 //! starship and hexe print a prompt and always will.
 
-use oslo_ui::prompt::layer::{PromptLayerChrome, PromptPillChrome, PromptSlotMeta};
+use oslo_ui::prompt::layer::{
+    PromptLayerChrome, PromptPillChrome, PromptSlotMeta, PromptUikitOverrides,
+};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -87,6 +89,42 @@ fn json_i16(obj: &serde_json::Value, key: &str) -> Option<i16> {
         .map(|n| n.clamp(-32768, 32767) as i16)
 }
 
+fn parse_uikit(val: &serde_json::Value) -> PromptUikitOverrides {
+    let Some(u) = val.get("uikit").filter(|v| v.is_object()) else {
+        return PromptUikitOverrides::default();
+    };
+    let pad = json_u8(u, "pad");
+    PromptUikitOverrides {
+        role: json_str(u, "role"),
+        decor: json_str(u, "decor"),
+        bg: {
+            let b = json_str(u, "bg");
+            if b.is_empty() {
+                json_str(u, "panel_bg")
+            } else {
+                b
+            }
+        },
+        panel_a: json_u8(u, "panel_a").or_else(|| json_u8(u, "a")),
+        blur: json_u8(u, "blur").or_else(|| json_u8(u, "backdrop_blur")),
+        border: {
+            let b = json_str(u, "border");
+            if b.is_empty() {
+                json_str(u, "border_rgb")
+            } else {
+                b
+            }
+        },
+        border_a: json_u8(u, "border_a"),
+        border_w: json_u8(u, "border_w"),
+        radius: json_u8(u, "radius").or_else(|| json_u8(u, "r")),
+        pad_x: json_u8(u, "pad_x").or(pad),
+        pad_y: json_u8(u, "pad_y").or(pad),
+        shadow: json_u8(u, "shadow"),
+        shadow_a: json_u8(u, "shadow_a"),
+    }
+}
+
 fn parse_chrome(val: &serde_json::Value) -> Option<PromptLayerChrome> {
     let obj = val.as_object()?;
     if obj.is_empty() {
@@ -97,8 +135,6 @@ fn parse_chrome(val: &serde_json::Value) -> Option<PromptLayerChrome> {
     Some(PromptLayerChrome {
         enabled,
         mode: json_str(val, "mode"),
-        role: json_str(val, "role"),
-        decor: json_str(val, "decor"),
         width: json_str(val, "width"),
         z: json_i16(val, "z"),
         panel_bg: json_str(val, "panel_bg"),
@@ -132,6 +168,7 @@ fn parse_chrome(val: &serde_json::Value) -> Option<PromptLayerChrome> {
         shadow_y: json_i8(val, "shadow_y").or_else(|| json_i8(val, "shadow_dy")),
         shadow_blur: json_u8(val, "shadow").or_else(|| json_u8(val, "shadow_blur")),
         shader: json_str(val, "shader"),
+        uikit: parse_uikit(val),
     })
 }
 
