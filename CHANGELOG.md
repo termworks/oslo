@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.10.23] - 2026-12-20
+
+### <!-- 1 -->🐛 Bug Fixes
+
+- Keep cursor shape and mode synced
+
 ## [0.10.22] - 2026-12-20
 
 ### <!-- 1 -->🐛 Bug Fixes
