@@ -294,10 +294,6 @@ impl PromptLayerEmitter {
             let outer_z = chrome.z.unwrap_or(-18);
             let inner_z = chrome.z.map_or(-14, |z| (z + 2).min(-1));
             let outer_w = cols.max(1);
-            let outer_pad = (
-                chrome.pad_x.unwrap_or(4).min(4),
-                chrome.pad_y.unwrap_or(2).min(2),
-            );
             if !self.left_active {
                 let _ = write!(
                     out,
@@ -316,7 +312,6 @@ impl PromptLayerEmitter {
                 outer_w,
                 content_rows,
                 chrome,
-                Some(outer_pad),
                 false,
                 caps.ext_uikit_44600,
             );
@@ -366,7 +361,6 @@ impl PromptLayerEmitter {
                     left_w,
                     left_h,
                     chrome,
-                    Some((6, 2)),
                     true,
                     caps.ext_uikit_44600,
                 );
@@ -422,7 +416,6 @@ impl PromptLayerEmitter {
                 right_w,
                 1,
                 chrome,
-                Some((6, 2)),
                 true,
                 caps.ext_uikit_44600,
             );
