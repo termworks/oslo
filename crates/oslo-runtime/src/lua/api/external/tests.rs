@@ -322,3 +322,16 @@ fn a_tool_that_says_more_than_a_pipe_holds_is_not_killed() {
     let text = answer.expect("a tool that prints a lot still answers");
     assert_eq!(text.len(), 40000, "every byte arrived, not one pipe buffer");
 }
+
+#[test]
+fn urgent_sig_detects_vimode_and_focus_transitions() {
+    let base = vec!["--set".into(), "vimode=I".into(), "cwd=/tmp".into()];
+    let normal = vec!["--set".into(), "vimode=N".into(), "cwd=/tmp".into()];
+    let other_cwd = vec!["--set".into(), "vimode=I".into(), "cwd=/var".into()];
+    assert!(urgent_sig_changed(&base, &normal));
+    assert!(!urgent_sig_changed(&base, &other_cwd));
+
+    let f_on = vec!["focused=true".into(), "cwd=/tmp".into()];
+    let f_off = vec!["focused=false".into(), "cwd=/tmp".into()];
+    assert!(urgent_sig_changed(&f_on, &f_off));
+}

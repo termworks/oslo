@@ -301,3 +301,19 @@ fn i_and_a_keep_their_own_meaning() {
     // motion, in insert mode, which this harness passes through untouched.
     assert_eq!(vi("ec|ho", "iw"), "ec|ho");
 }
+
+#[test]
+fn ctrl_open_bracket_returns_to_normal_and_steps_left() {
+    let mut buf = Buffer::from_text("echo");
+    let mut vi = Vi::default();
+    assert_eq!(
+        vi.apply(Key::Ctrl('['), &mut buf),
+        Outcome::Handled { redraw: true }
+    );
+    assert_eq!(vi.mode, Mode::Normal);
+    assert_eq!(buf.cursor(), 3);
+    assert_eq!(
+        vi.apply(Key::Ctrl('['), &mut buf),
+        Outcome::Handled { redraw: false }
+    );
+}

@@ -221,9 +221,22 @@ pub(super) fn paint_active(
     let lead = crate::transcript::lead();
     let layer_seq = layers.sync_frame(&placed, cols, lead, prompt, right, crate::prompt::focused());
     frame.push_str(&layer_seq);
+    if let Some(mode) = session.mode() {
+        let shape = crate::settings::current().vi.cursors.for_mode(mode);
+        frame.push_str(shape.escape());
+    }
     let _ = out.write_all(crate::paint::Frame::new(&frame, synchronized).as_bytes());
     let _ = out.flush();
     placed
+}
+
+/// Re-emit the active vi cursor shape without repainting the line.
+pub(super) fn sync_cursor(out: &mut dyn std::io::Write, session: &Session) {
+    if let Some(mode) = session.mode() {
+        let shape = crate::settings::current().vi.cursors.for_mode(mode);
+        let _ = out.write_all(shape.escape().as_bytes());
+        let _ = out.flush();
+    }
 }
 
 /// Clear active prompt layers and erase the terminal display.
@@ -252,6 +265,7 @@ pub(super) fn toggle_language(
 ) -> Outcome {
     let placed = draw(prompt, right, session, assist, true);
     let mut frame = layers.clear_all();
+    frame.push_str(&crate::vi::back_to_insert(session.vi.is_some()));
     frame.push_str(&screen::redraw(at_row, &placed.text, into_at(&placed)));
     let _ = out.write_all(crate::paint::Frame::new(&frame, synchronized).as_bytes());
     if placed.cursor_row > 0 {

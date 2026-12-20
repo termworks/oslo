@@ -148,10 +148,7 @@ pub(super) fn leave(
     }
     at.tracker.clear_semantic();
     let erase = matches!(step, Step::Accept { erase: true });
-    if matches!(step, Step::Accept { .. }) {
-        let shape = crate::vi::back_to_insert(session.vi.is_some());
-        let _ = at.out.write_all(shape.as_bytes());
-    }
+    let reset_shape = crate::vi::back_to_insert(session.vi.is_some());
     // Read before the buffer is cleared. The line still runs when `erase` asked for it not to be
     // *shown*: drawing it would put `nav` on the prompt for as long as the browser is up, which is
     // the word the binding exists to spare you.
@@ -180,6 +177,7 @@ pub(super) fn leave(
     // what the reader typed, and drawing it again put a second copy of the prompt underneath the
     // first. On a two-row prompt that is unmistakable: every Ctrl-C left another one behind.
     let mut frame = at.layers.clear_all();
+    frame.push_str(&reset_shape);
     if replacement.is_some() || matches!(step, Step::Accept { .. }) {
         frame.push_str(&screen::redraw(
             at.at_row,

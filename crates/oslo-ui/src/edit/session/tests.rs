@@ -540,3 +540,49 @@ fn a_quote_after_a_word_stays_one_character() {
     let (s, _) = run("", &typed("echo it's"));
     assert_eq!(s.buffer.text(), "echo it's");
 }
+
+#[test]
+fn paint_active_and_leave_emit_vi_cursor_shapes() {
+    let cursors = crate::settings::current().vi.cursors;
+    let mut s = Session {
+        vi: Some(crate::edit::vi::Vi::default()),
+        ..Session::new("ls", 2)
+    };
+    let mut layers = crate::prompt::layer::PromptLayerEmitter::new();
+    let mut out = Vec::new();
+    frame::paint_active(&mut out, 0, "$ ", "", &s, &mut NoAssist, false, &mut layers);
+    let rendered = String::from_utf8_lossy(&out);
+    assert!(rendered.contains(cursors.insert.escape()));
+
+    s.apply(Key::Cancel, &mut NoAssist);
+    out.clear();
+    frame::paint_active(&mut out, 0, "$ ", "", &s, &mut NoAssist, false, &mut layers);
+    assert!(String::from_utf8_lossy(&out).contains(cursors.normal.escape()));
+
+    for step in [Step::Interrupted, Step::Eof] {
+        let mut out = Vec::new();
+        let mut tracker = Tracker::new();
+        let mut layers = crate::prompt::layer::PromptLayerEmitter::new();
+        let mut vi = crate::edit::vi::Vi::default();
+        vi.mode = crate::edit::vi::Mode::Normal;
+        let mut leaving_session = Session {
+            vi: Some(vi),
+            ..Session::new("ls", 1)
+        };
+        let _ = ending::leave(
+            step,
+            &mut leaving_session,
+            ending::Leaving {
+                out: &mut out,
+                prompt: "$ ",
+                right: "",
+                assist: &mut NoAssist,
+                at_row: 0,
+                synchronized: false,
+                tracker: &mut tracker,
+                layers: &mut layers,
+            },
+        );
+        assert!(String::from_utf8_lossy(&out).contains(cursors.insert.escape()));
+    }
+}

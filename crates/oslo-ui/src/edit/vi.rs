@@ -151,9 +151,8 @@ impl Vi {
             return self.normal(Key::Char(c), buf);
         }
 
-        // Esc always returns to normal mode, and steps left as vi does — the cursor sits *on* a
-        // character in normal mode, not after it.
-        if key == Key::Cancel {
+        // Esc and Ctrl-[ always return to normal mode and step left onto a character.
+        if matches!(key, Key::Cancel | Key::Ctrl('[')) {
             if self.mode != Mode::Normal {
                 self.mode = Mode::Normal;
                 buf.move_left();
