@@ -182,28 +182,34 @@ fn uikit_focus_transition_updates_prompt_states() {
         Some(&right),
     );
     assert!(
-        f1.contains("44600;set;id=oslo.prompt;role=prompt;layer=oslo.prompt;z=-18;state=focused;bg=#1e1e2e;panel_a=72;blur=18;border=#89b4fa;border_a=40;border_w=1;radius=10;pad_x=8;pad_y=3")
+        f1.contains("\x1b]44600;set;id=oslo.prompt;role=prompt;layer=oslo.prompt;z=-18;state=focused\x1b\\")
     );
     assert!(f1.contains(
-        "44600;set;id=oslo.prompt.left;role=prompt_left;layer=oslo.prompt.left;z=-14;state=focused"
+        "\x1b]44600;set;id=oslo.prompt.left;role=prompt_left;layer=oslo.prompt.left;z=-14;state=focused\x1b\\"
     ));
-    assert!(f1.contains("44600;set;id=oslo.prompt.right;role=prompt_right;layer=oslo.prompt.right;z=15;state=focused;bg=#1e1e2e;panel_a=72;blur=18;border=#89b4fa;border_a=40;border_w=1;radius=10;pad_x=8;pad_y=3"));
+    assert!(f1.contains("\x1b]44600;set;id=oslo.prompt.right;role=prompt_right;layer=oslo.prompt.right;z=15;state=focused\x1b\\"));
     assert!(f1.contains("layer=oslo.prompt;z=-18;pin=0;vis=1;rx=0c;ry=cur-0c;rw=80c;rh=1c;panel_a=0;backdrop_blur=0;radius=0;pad_x=0;pad_y=0"));
     assert!(f1.contains("layer=oslo.prompt.left;z=-14;pin=0;vis=1;rx=0c;ry=cur-0c;rw=6c;rh=1c;panel_a=0;backdrop_blur=0;radius=0;pad_x=0;pad_y=0"));
     assert!(f1.contains("layer=oslo.prompt.right;z=15;pin=0;vis=1;local=1;clip=1;rx=75c;ry=cur-0c;rw=5c;rh=1c;panel_a=0;backdrop_blur=0;radius=0;pad_x=0;pad_y=0"));
 
-    // Omitted chrome fields leave term theme defaults untouched.
-    let mut bare = PromptLayerEmitter::new();
-    let minimal = (
+    // Explicit layer.uikit opt-in overrides flow into 44600;set.
+    let mut ov = PromptLayerEmitter::new();
+    let custom = (
         PromptLayerChrome {
             enabled: true,
+            uikit: PromptUikitOverrides {
+                pad_x: Some(2),
+                pad_y: Some(0),
+                border_w: Some(0),
+                ..Default::default()
+            },
             ..Default::default()
         },
         vec![],
     );
-    let m1 = bare.sync_with_resolved(&caps, &placed, 80, 0, " $ ", "", true, Some(&minimal), None);
+    let m1 = ov.sync_with_resolved(&caps, &placed, 80, 0, " $ ", "", true, Some(&custom), None);
     assert!(m1.contains(
-        "\x1b]44600;set;id=oslo.prompt;role=prompt;layer=oslo.prompt;z=-18;state=focused\x1b\\"
+        "\x1b]44600;set;id=oslo.prompt;role=prompt;layer=oslo.prompt;z=-18;state=focused;border_w=0;pad_x=2;pad_y=0\x1b\\"
     ));
 
     let f2 = emitter.sync_with_resolved(
