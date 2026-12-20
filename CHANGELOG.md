@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.10.21] - 2026-12-20
+
+### <!-- 0 -->⛰️  Features
+
+- Forward explicit 44600 overrides
+
 ## [0.10.20] - 2026-12-20
 
 ### <!-- 2 -->🚜 Refactor
