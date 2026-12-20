@@ -22,6 +22,8 @@ pub enum PromptLayerMode {
 pub struct PromptLayerChrome {
     pub enabled: bool,
     pub mode: String,
+    pub role: String,
+    pub decor: String,
     pub width: String,
     pub z: Option<i16>,
     pub panel_bg: String,
@@ -52,6 +54,8 @@ impl PromptLayerChrome {
         Self {
             enabled: self.enabled || defaults.enabled,
             mode: pick_str(&self.mode, &defaults.mode),
+            role: pick_str(&self.role, &defaults.role),
+            decor: pick_str(&self.decor, &defaults.decor),
             width: pick_str(&self.width, &defaults.width),
             z: self.z.or(defaults.z),
             panel_bg: pick_str(&self.panel_bg, &defaults.panel_bg),
@@ -222,11 +226,13 @@ pub struct PromptLayerEmitter {
     cached_left: Option<(PromptLayerChrome, Vec<PromptPillChrome>)>,
     cached_right: Option<(PromptLayerChrome, Vec<PromptPillChrome>)>,
     last_left_cfg: String,
+    last_left_uikit: String,
     last_left_box_cfg: String,
     last_left_shader: String,
     last_left_pills: String,
     last_left_pill_count: usize,
     last_right_cfg: String,
+    last_right_uikit: String,
     last_right_text: String,
 }
 
@@ -320,12 +326,13 @@ impl PromptLayerEmitter {
                 let _ = write!(out, "\x1b]44200;cfg;{cfg}\x1b\\");
                 self.last_left_cfg = cfg;
             }
-            if caps.ext_uikit_44600 && (cfg_changed || !self.left_uikit) {
-                let _ = write!(
-                    out,
-                    "\x1b]44600;set;id=oslo.prompt;role=prompt;layer=oslo.prompt;z={outer_z};state=focused\x1b\\"
-                );
-                self.left_uikit = true;
+            if caps.ext_uikit_44600 {
+                let uk = build_uikit_set("oslo.prompt", "prompt", "oslo.prompt", outer_z, chrome);
+                if cfg_changed || !self.left_uikit || uk != self.last_left_uikit {
+                    let _ = write!(out, "\x1b]44600;{uk}\x1b\\");
+                    self.last_left_uikit = uk;
+                    self.left_uikit = true;
+                }
             }
             if caps.ext_layer_shaders_44205 && chrome.shader != self.last_left_shader {
                 if chrome.shader.is_empty() {
@@ -424,12 +431,19 @@ impl PromptLayerEmitter {
                 let _ = write!(out, "\x1b]44200;cfg;{cfg}\x1b\\");
                 self.last_right_cfg = cfg;
             }
-            if caps.ext_uikit_44600 && (cfg_changed || !self.right_uikit) {
-                let _ = write!(
-                    out,
-                    "\x1b]44600;set;id=oslo.prompt.right;role=prompt_right;layer=oslo.prompt.right;z={z};state=focused\x1b\\"
+            if caps.ext_uikit_44600 {
+                let uk = build_uikit_set(
+                    "oslo.prompt.right",
+                    "prompt_right",
+                    "oslo.prompt.right",
+                    z,
+                    chrome,
                 );
-                self.right_uikit = true;
+                if cfg_changed || !self.right_uikit || uk != self.last_right_uikit {
+                    let _ = write!(out, "\x1b]44600;{uk}\x1b\\");
+                    self.last_right_uikit = uk;
+                    self.right_uikit = true;
+                }
             }
             if right_text != self.last_right_text {
                 let _ = write!(
@@ -485,6 +499,7 @@ impl PromptLayerEmitter {
             self.left_active = false;
         }
         self.last_left_cfg.clear();
+        self.last_left_uikit.clear();
         self.last_left_shader.clear();
     }
 
@@ -496,6 +511,7 @@ impl PromptLayerEmitter {
         out.push_str("\x1b]44200;free;layer=oslo.prompt.right\x1b\\");
         self.right_active = false;
         self.last_right_cfg.clear();
+        self.last_right_uikit.clear();
         self.last_right_text.clear();
     }
 }
@@ -503,7 +519,7 @@ impl PromptLayerEmitter {
 #[path = "layer_fmt.rs"]
 mod layer_fmt;
 
-use layer_fmt::{build_cfg, build_pills, prompt_content_dims};
+use layer_fmt::{build_cfg, build_pills, build_uikit_set, prompt_content_dims};
 
 #[cfg(test)]
 #[path = "layer_tests.rs"]
