@@ -86,7 +86,6 @@ pub(super) fn build_cfg(
     rw: usize,
     rh: usize,
     chrome: &PromptLayerChrome,
-    pad_override: Option<(u8, u8)>,
     inner_box: bool,
     use_uikit: bool,
 ) -> String {
@@ -96,16 +95,8 @@ pub(super) fn build_cfg(
         cfg.push_str(";local=1;clip=1");
     }
     let _ = write!(cfg, ";rx={rx}c;ry=cur-{offset_up}c;rw={rw}c;rh={rh}c");
-    let pad_x = pad_override.map(|p| p.0).or(chrome.pad_x);
-    let pad_y = pad_override.map(|p| p.1).or(chrome.pad_y);
     if use_uikit {
-        cfg.push_str(";panel_a=0;backdrop_blur=0;radius=0");
-        if let Some(px) = pad_x {
-            let _ = write!(cfg, ";pad_x={px}");
-        }
-        if let Some(py) = pad_y {
-            let _ = write!(cfg, ";pad_y={py}");
-        }
+        cfg.push_str(";panel_a=0;backdrop_blur=0;radius=0;pad_x=0;pad_y=0");
         return cfg;
     }
     if !chrome.panel_bg.is_empty() {
@@ -136,10 +127,10 @@ pub(super) fn build_cfg(
         let eff_r = if inner_box { r.saturating_sub(2) } else { r };
         let _ = write!(cfg, ";radius={eff_r}");
     }
-    if let Some(px) = pad_x {
+    if let Some(px) = chrome.pad_x {
         let _ = write!(cfg, ";pad_x={px}");
     }
-    if let Some(py) = pad_y {
+    if let Some(py) = chrome.pad_y {
         let _ = write!(cfg, ";pad_y={py}");
     }
     if !inner_box {

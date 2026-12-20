@@ -45,6 +45,7 @@ fn emits_exact_cur_anchor_and_suppresses_unchanged_frames() {
     assert!(first.contains("\x1b]44200;alloc;name=oslo.prompt;z=-18;pin=0;quiet=1\x1b\\"));
     assert!(first.contains("layer=oslo.prompt;z=-18;pin=0;vis=1;rx=0c;ry=cur-0c;rw=80c;rh=1c"));
     assert!(first.contains("backdrop_blur=18"));
+    assert!(first.contains("pad_x=8;pad_y=3"));
     assert!(first.contains("\x1b]44200;alloc;name=oslo.prompt.left;z=-14;pin=0;quiet=1\x1b\\"));
     assert!(first.contains("layer=oslo.prompt.left;z=-14;pin=0;vis=1;rx=0c;ry=cur-0c;rw=6c;rh=1c"));
 
@@ -187,9 +188,9 @@ fn uikit_focus_transition_updates_prompt_states() {
         "44600;set;id=oslo.prompt.left;role=prompt_left;layer=oslo.prompt.left;z=-14;state=focused"
     ));
     assert!(f1.contains("44600;set;id=oslo.prompt.right;role=prompt_right;layer=oslo.prompt.right;z=15;state=focused"));
-    assert!(f1.contains("pad_x=4;pad_y=2"));
-    assert!(f1.contains("layer=oslo.prompt.left;z=-14;pin=0;vis=1;rx=0c;ry=cur-0c;rw=6c;rh=1c;panel_a=0;backdrop_blur=0;radius=0;pad_x=6;pad_y=2"));
-    assert!(f1.contains("layer=oslo.prompt.right;z=15;pin=0;vis=1;local=1;clip=1;rx=75c;ry=cur-0c;rw=5c;rh=1c;panel_a=0;backdrop_blur=0;radius=0;pad_x=6;pad_y=2"));
+    assert!(f1.contains("layer=oslo.prompt;z=-18;pin=0;vis=1;rx=0c;ry=cur-0c;rw=80c;rh=1c;panel_a=0;backdrop_blur=0;radius=0;pad_x=0;pad_y=0"));
+    assert!(f1.contains("layer=oslo.prompt.left;z=-14;pin=0;vis=1;rx=0c;ry=cur-0c;rw=6c;rh=1c;panel_a=0;backdrop_blur=0;radius=0;pad_x=0;pad_y=0"));
+    assert!(f1.contains("layer=oslo.prompt.right;z=15;pin=0;vis=1;local=1;clip=1;rx=75c;ry=cur-0c;rw=5c;rh=1c;panel_a=0;backdrop_blur=0;radius=0;pad_x=0;pad_y=0"));
 
     let f2 = emitter.sync_with_resolved(
         &caps,
