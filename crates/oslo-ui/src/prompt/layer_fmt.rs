@@ -169,7 +169,10 @@ pub(super) fn build_uikit_set(
         uikit.role.as_str()
     };
     let mut uk = String::with_capacity(160);
-    let _ = write!(uk, "set;id={id};role={role};layer={layer};z={z};state=focused");
+    let _ = write!(
+        uk,
+        "set;id={id};role={role};layer={layer};z={z};state=focused"
+    );
     if !uikit.bg.is_empty() {
         let _ = write!(uk, ";bg={}", uikit.bg);
     }

@@ -165,7 +165,7 @@ impl Inline {
     /// reserved and erased like any others. Computing it from the unwrapped frame is how a bordered
     /// widget would eat two rows of the transcript per keystroke.
     pub(crate) fn draw(&mut self, frame: &str, keys: &[(&str, &str)]) {
-        let frame = self.chrome.wrap(frame, keys);
+        let (frame, anchor) = self.chrome.wrap_placed(frame, keys);
         let rows = frame.matches("\r\n").count();
         // Vertical placement is blank rows above, and only on a screen this widget owns. Inline,
         // pushing the frame down would scroll the caller's transcript rather than move anything.
@@ -175,18 +175,9 @@ impl Inline {
             n => format!("{}{frame}", "\r\n\r\x1b[K".repeat(n)),
         };
         let rows = frame.matches("\r\n").count();
-        // **One atomic update.** A frame is reserve-rows, move, erase, redraw — dozens of writes
-        // that the terminal is otherwise free to render halfway through. That is what tearing is,
-        // and on a list it reads as the rows flickering or jumping. It showed up the moment the
-        // scanner made these redraw on a timer rather than only on a keystroke, but it was always
-        // there on a fast typist.
-        //
-        // DEC mode 2026: a terminal that understands it buffers everything until the matching end
-        // and presents the result in one go; one that does not ignores both, so this costs nothing
-        // anywhere. The finder has drawn this way from the start — see `finder::render`.
         show(&format!(
             "{SYNC_BEGIN}{}{SYNC_END}",
-            self.panel.draw(&frame, rows)
+            self.panel.draw_anchored(&frame, rows, anchor)
         ));
     }
 

@@ -110,9 +110,21 @@ fn note_input_focus(event: Option<InputEvent>) -> Option<InputEvent> {
     event
 }
 
-pub(super) fn draw(
-    prompt: &str,
-    right: &str,
+pub(super) fn active_lead() -> usize {
+    if crate::prompt::parts::effective_position() == crate::prompt::parts::PromptPosition::Top {
+        let base = crate::transcript::lead();
+        if crate::prompt::parts::frame_margins() {
+            base.max(1)
+        } else {
+            base
+        }
+    } else {
+        0
+    }
+}
+
+pub(super) fn draw_parts(
+    parts: &crate::prompt::parts::PromptParts,
     session: &Session,
     assist: &mut dyn Assist,
     ghost: bool,
@@ -128,40 +140,78 @@ pub(super) fn draw(
                 let safe = DisplayMap::new(&hint);
                 assist.paint_hint(safe.plain())
             })
-            // **One of the three, never two.** They are drawn in the same place and are three
-            // different futures for the same line: a continuation exists when what was typed is the
-            // *start* of something, a preview when it holds a coordinate, a repair when it is a
-            // near-miss of something else.
-            //
-            // The preview goes above the repair, and that order was decided by watching it:
-            // `wc -l {-1:0:1}` drew `-> wc [-9]`, a guess at a word that was not a mistake, and the
-            // preview never got a turn. A repair is a proposal about what you *meant*; a preview is
-            // a fact about what the line will do, and it only exists when there is a coordinate to
-            // be certain about. Between a guess and a fact, the fact.
-            //
-            // The preview is reached only here, in the drawing. `Bound::AcceptHint` asks
-            // `take_hint` and `take_repair` for their own text, so no key can put one in the buffer.
             .or_else(|| coordinate(session, assist))
             .or_else(|| repair(session, assist))
             .unwrap_or_default()
     } else {
         String::new()
     };
+    let footer_owned;
+    let footer: &str = if !ghost {
+        ""
+    } else if !parts.footer.is_empty() {
+        parts.footer.as_str()
+    } else if crate::prompt::parts::footer_mode() == crate::prompt::parts::PromptFooterMode::Auto {
+        let lang = crate::row::language().unwrap_or_else(|| "sh".to_string());
+        footer_owned = crate::prompt::parts::default_footer(
+            !plain.is_empty(),
+            !hint.is_empty(),
+            session.mode(),
+            &lang,
+            plain.contains('\n'),
+        );
+        footer_owned.as_str()
+    } else {
+        ""
+    };
     let marks = crate::marks::block_marks();
+    let cols = terminal_cols();
+    let divider_owned = if ghost && crate::prompt::parts::divider_enabled() {
+        crate::prompt::parts::render_divider(cols)
+    } else {
+        String::new()
+    };
+    let lead = active_lead();
+    let collapse_chrome = !ghost && parts.has_top();
+    let top_left = if collapse_chrome { "" } else { &parts.top_left };
+    let top_right = if collapse_chrome {
+        ""
+    } else {
+        &parts.top_right
+    };
+    let right = if collapse_chrome { "" } else { &parts.right };
     layout::place(&layout::Row {
-        prompt,
+        divider: &divider_owned,
+        top_left,
+        top_right,
+        prompt: &parts.left,
         text: &painted,
         plain,
         cursor: display.rendered_cursor(session.buffer.cursor()),
         hint: &hint,
         right,
-        // Read every frame rather than cached, so a resized terminal lays out correctly on the
-        // next keystroke without a `SIGWINCH` handler to get wrong.
-        cols: terminal_cols(),
-        lead: crate::transcript::lead(),
+        footer,
+        cols,
+        lead,
         prompt_mark: &marks.prompt,
         input_mark: &marks.input,
     })
+}
+
+#[cfg(test)]
+pub(super) fn draw(
+    prompt: &str,
+    right: &str,
+    session: &Session,
+    assist: &mut dyn Assist,
+    ghost: bool,
+) -> layout::Placed {
+    let parts = crate::prompt::parts::PromptParts {
+        left: prompt.to_string(),
+        right: right.to_string(),
+        ..Default::default()
+    };
+    draw_parts(&parts, session, assist, ghost)
 }
 
 /// The correction, drawn after the line as ` -> [lsblk]` rather than appended to it.
@@ -203,23 +253,59 @@ pub(super) fn into_at(placed: &layout::Placed) -> screen::At {
 pub(super) fn paint_active(
     out: &mut dyn std::io::Write,
     at_row: usize,
-    prompt: &str,
-    right: &str,
+    parts: &crate::prompt::parts::PromptParts,
     session: &Session,
     assist: &mut dyn Assist,
     synchronized: bool,
     layers: &mut crate::prompt::layer::PromptLayerEmitter,
+    pinned_top: Option<usize>,
+    prev_pinned_top: Option<usize>,
 ) -> layout::Placed {
-    let layer0_right = if crate::prompt::layer::right_overlay_active() {
-        ""
+    let mut render_parts = parts.clone();
+    if crate::prompt::layer::right_overlay_active() && !render_parts.has_top() {
+        render_parts.right.clear();
+    }
+    let placed = draw_parts(&render_parts, session, assist, true);
+    let mut frame = if let Some(top) = pinned_top {
+        let erase_from = prev_pinned_top.map(|p| p.min(top)).unwrap_or(top);
+        let mut s = format!("\x1b[{erase_from};1H\x1b[J\x1b[{top};1H");
+        s.push_str(&placed.text);
+        s.push('\r');
+        let last = placed.rows.saturating_sub(1);
+        if last > placed.cursor_row {
+            s.push_str(&format!("\x1b[{}A", last - placed.cursor_row));
+        }
+        if placed.cursor_col > 0 {
+            s.push_str(&format!("\x1b[{}C", placed.cursor_col));
+        }
+        s
     } else {
-        right
+        screen::redraw(at_row, &placed.text, into_at(&placed))
     };
-    let placed = draw(prompt, layer0_right, session, assist, true);
-    let mut frame = screen::redraw(at_row, &placed.text, into_at(&placed));
     let cols = terminal_cols();
-    let lead = crate::transcript::lead();
-    let layer_seq = layers.sync_frame(&placed, cols, lead, prompt, right, crate::prompt::focused());
+    let lead = if pinned_top.is_some() {
+        0
+    } else {
+        active_lead()
+    };
+    let layer_prompt = if parts.has_top() {
+        parts.top_left.as_str()
+    } else {
+        parts.left.as_str()
+    };
+    let layer_right = if parts.has_top() {
+        parts.top_right.as_str()
+    } else {
+        parts.right.as_str()
+    };
+    let layer_seq = layers.sync_frame(
+        &placed,
+        cols,
+        lead,
+        layer_prompt,
+        layer_right,
+        crate::prompt::focused(),
+    );
     frame.push_str(&layer_seq);
     if let Some(mode) = session.mode() {
         let shape = crate::settings::current().vi.cursors.for_mode(mode);
@@ -239,6 +325,126 @@ pub(super) fn sync_cursor(out: &mut dyn std::io::Write, session: &Session) {
     }
 }
 
+/// Compute 1-based pinned prompt top row when bottom-pinning is active.
+pub(super) fn compute_pinned_top(
+    parts: &crate::prompt::parts::PromptParts,
+    session: &Session,
+    assist: &mut dyn Assist,
+    output_row: &mut Option<usize>,
+    out: &mut dyn std::io::Write,
+) -> Option<usize> {
+    if crate::prompt::parts::effective_position() == crate::prompt::parts::PromptPosition::Top {
+        crate::prompt::parts::set_pinned_bounds(0, 0);
+        return None;
+    }
+    let placed = draw_parts(parts, session, assist, true);
+    let term_rows = crate::dropdown::width::terminal_rows().max(1);
+    let framed = crate::prompt::parts::frame_margins();
+    let bottom_pad = usize::from(framed);
+    let top_pad = usize::from(framed);
+    let target = term_rows
+        .saturating_sub(placed.rows.saturating_sub(1) + bottom_pad)
+        .max(1 + top_pad);
+    let limit = target.saturating_sub(top_pad);
+    if let Some(out_r) = *output_row
+        && out_r > limit
+    {
+        let need = out_r - limit;
+        let _ = out.write_all(format!("\x1b[{term_rows};1H{}", "\r\n".repeat(need)).as_bytes());
+        let _ = out.flush();
+        *output_row = Some(limit);
+    }
+    crate::prompt::parts::set_pinned_bounds(target, output_row.unwrap_or(1));
+    Some(target)
+}
+
+/// Hit-test a mouse press against clickable prompt regions or move cursor inside the input line.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn handle_mouse(
+    event: crate::term::mouse::Event,
+    fd: i32,
+    keys: &mut Keys,
+    at_row: usize,
+    pinned_top: Option<usize>,
+    top_rows: usize,
+    parts: &crate::prompt::parts::PromptParts,
+    regions: &[crate::prompt::parts::ClickRegion],
+    session: &mut Session,
+    assist: &mut dyn Assist,
+) -> super::ClickOutcome {
+    if !event.pressed {
+        return super::ClickOutcome::Unhandled;
+    }
+    let (sem_clicks, leg_clicks) = crate::term::capability::snapshot().effective_clicks();
+    let rel_row = if sem_clicks {
+        event.row
+    } else if leg_clicks {
+        if let Some(pin) = pinned_top {
+            let Some(r) = event.row.checked_sub(pin.saturating_sub(1)) else {
+                return super::ClickOutcome::Unhandled;
+            };
+            r
+        } else {
+            let (position, pending) = crate::term::mouse::cursor_position(fd);
+            keys.extend_pending(pending);
+            let Some((cursor_row, _)) = position else {
+                return super::ClickOutcome::Unhandled;
+            };
+            let lead = active_lead();
+            let top = cursor_row.saturating_sub(at_row.saturating_sub(lead));
+            let Some(r) = event.row.checked_sub(top) else {
+                return super::ClickOutcome::Unhandled;
+            };
+            r
+        }
+    } else {
+        return super::ClickOutcome::Unhandled;
+    };
+
+    if let Some(hit) = crate::prompt::parts::hit_test(regions, rel_row, event.column) {
+        let button = match event.button {
+            crate::term::mouse::Button::Left => "left",
+            crate::term::mouse::Button::Middle => "middle",
+            crate::term::mouse::Button::Right => "right",
+            crate::term::mouse::Button::Other(_) => "other",
+        };
+        let click = super::PromptClickEvent {
+            region: hit.id.clone(),
+            value: hit.value.clone(),
+            slot: hit.slot.clone(),
+            button,
+            row: rel_row,
+            col: event.column,
+            region_col: hit.col,
+            region_width: hit.len,
+            shift: event.shift,
+            alt: event.alt,
+            ctrl: event.ctrl,
+        };
+        let outcome = assist.prompt_click(&click, &session.buffer.text(), session.buffer.cursor());
+        if !matches!(outcome, super::ClickOutcome::Unhandled) {
+            return outcome;
+        }
+    }
+
+    if event.button == crate::term::mouse::Button::Left
+        && !event.shift
+        && !event.alt
+        && !event.ctrl
+        && let Some(input_row) = rel_row.checked_sub(top_rows)
+    {
+        let cursor = layout::cursor_for_cell(
+            &parts.left,
+            &session.buffer.text(),
+            terminal_cols(),
+            input_row,
+            event.column,
+        );
+        session.buffer.set_cursor(cursor);
+    }
+    super::ClickOutcome::Unhandled
+}
+
 /// Clear active prompt layers and erase the terminal display.
 pub(super) fn clear_screen(
     out: &mut dyn std::io::Write,
@@ -256,14 +462,14 @@ pub(super) fn clear_screen(
 pub(super) fn toggle_language(
     out: &mut dyn std::io::Write,
     at_row: usize,
-    prompt: &str,
-    right: &str,
+    parts: &crate::prompt::parts::PromptParts,
     session: &Session,
     assist: &mut dyn Assist,
     synchronized: bool,
     layers: &mut crate::prompt::layer::PromptLayerEmitter,
 ) -> Outcome {
-    let placed = draw(prompt, right, session, assist, true);
+    crate::prompt::parts::set_pinned_bounds(0, 0);
+    let placed = draw_parts(parts, session, assist, true);
     let mut frame = layers.clear_all();
     frame.push_str(&crate::vi::back_to_insert(session.vi.is_some()));
     frame.push_str(&screen::redraw(at_row, &placed.text, into_at(&placed)));

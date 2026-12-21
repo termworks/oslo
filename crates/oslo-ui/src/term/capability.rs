@@ -243,6 +243,25 @@ impl Capabilities {
         self
     }
 
+    /// Effective `(semantic_clicks, legacy_clicks)` applying `oslo.prompt.clicks`.
+    pub fn effective_clicks(&self) -> (bool, bool) {
+        use crate::prompt::parts::PromptClickMode;
+        match crate::prompt::parts::click_mode() {
+            PromptClickMode::Off => (false, false),
+            PromptClickMode::Semantic => (true, false),
+            PromptClickMode::Legacy => (false, true),
+            PromptClickMode::Auto => {
+                if self.semantic_clicks || self.legacy_clicks {
+                    (self.semantic_clicks, self.legacy_clicks)
+                } else if crate::prompt::parts::has_click_handlers() {
+                    (false, true)
+                } else {
+                    (false, false)
+                }
+            }
+        }
+    }
+
     /// Parse `TERM_EXT_OSC` capability pairs (e.g. `44200:1,44300:1,44205:1`).
     pub fn with_ext_osc(mut self, spec: Option<&str>) -> Self {
         let Some(raw) = spec else {
@@ -438,13 +457,31 @@ pub fn forget() {
 
 /// Detect host-contract features without installing the session snapshot.
 pub fn detect_host() -> Capabilities {
-    Capabilities::from_environment(std::env::var("TERM_PROGRAM").ok().as_deref())
+    let click_env = std::env::var("OSLO_CLICK_EVENTS").ok();
+    let mut caps = Capabilities::from_environment(std::env::var("TERM_PROGRAM").ok().as_deref())
         .with_ext_osc(std::env::var("TERM_EXT_OSC").ok().as_deref())
         .with_explicit_opt_ins(
             std::env::var("OSLO_SYNC_OUTPUT").ok().as_deref(),
-            std::env::var("OSLO_CLICK_EVENTS").ok().as_deref(),
+            click_env.as_deref(),
             std::env::var("OSLO_TERMINAL_EXTENSIONS").ok().as_deref(),
-        )
+        );
+    if std::env::var_os("HEXE_PANE_UUID").is_some() {
+        caps.osc133_cmdline_url = true;
+    }
+    if click_env.is_none()
+        && !caps.semantic_clicks
+        && !caps.legacy_clicks
+        && (std::env::var_os("HEXE_PANE_UUID").is_some()
+            || std::env::var_os("KITTY_WINDOW_ID").is_some()
+            || matches!(
+                std::env::var("TERM_PROGRAM").ok().as_deref(),
+                Some("WezTerm" | "ghostty" | "kitty")
+            ))
+    {
+        caps.semantic_clicks = true;
+        caps.origins.semantic_clicks = Origin::Host;
+    }
+    caps
 }
 
 /// Install query results before any prompt or editor reads the snapshot.

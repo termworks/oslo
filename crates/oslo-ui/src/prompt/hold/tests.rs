@@ -17,7 +17,7 @@ fn a_prompt_is_only_redrawn_when_there_is_one_to_redraw() {
     showing(true);
     assert!(!pump(80), "showing, but no way to build a prompt");
 
-    fn nothing() -> Option<(String, String)> {
+    fn nothing() -> Option<crate::prompt::parts::PromptParts> {
         None
     }
     renders_with(nothing);

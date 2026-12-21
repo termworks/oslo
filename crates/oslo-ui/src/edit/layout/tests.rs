@@ -212,6 +212,7 @@ fn the_marks_are_drawn_with_the_block() {
         lead: 1,
         prompt_mark: "<A>",
         input_mark: "<B>",
+        ..Default::default()
     };
     let p = place(&r);
     assert_eq!(p.text, "\r\n<A>$ <B>echo hi");

@@ -22,41 +22,37 @@ use crate::edit::display::DisplayMap;
 /// Everything the row is drawn from.
 #[derive(Debug, Clone, Default)]
 pub struct Row<'a> {
+    /// Optional active-only divider hairline drawn above `prompt_mark`.
+    pub divider: &'a str,
+    /// Optional top info row left content (row 0 above the input row).
+    pub top_left: &'a str,
+    /// Optional top info row right content, flush against the right edge.
+    pub top_right: &'a str,
     /// The prompt, escapes and all. Measured by what it prints.
     pub prompt: &'a str,
     /// The line as it should appear — already highlighted, if it is going to be.
     pub text: &'a str,
     /// The same line without colour, for measuring and for slicing at the cursor.
-    ///
-    /// Kept separate rather than stripping `text`, because the highlighter is the thing that knows
-    /// where its own escapes are and re-deriving that here would be a second, disagreeing parser.
     pub plain: &'a str,
     /// Cursor position as a **character** index into `plain`.
     pub cursor: usize,
     /// Ghost text shown after the line, already styled. Never counted as part of the answer.
     pub hint: &'a str,
-    /// Drawn hard against the right edge of the first row, when it fits.
+    /// Drawn hard against the right edge of the input row, when it fits.
     pub right: &'a str,
+    /// Optional dimmed contextual footer drawn one row below the input.
+    pub footer: &'a str,
     pub cols: usize,
-    /// Blank rows above the prompt, drawn as **part of this block**.
-    ///
-    /// **Not printed before it, which is the whole point.** A block is replaced by being redrawn
-    /// over from its own first row, and anything written outside it survives that — so a blank row
-    /// printed ahead of the prompt left the old prompt stranded above the new one every time a key
-    /// bound with `erase` ran a line. Rows the editor draws are rows the editor can take back, and
-    /// that stays true whether this is one or five.
+    /// Blank rows above the prompt, drawn as part of this block.
     pub lead: usize,
     /// `OSC 133;A`, drawn on the block's first row. Empty when the terminal takes no marks.
-    ///
-    /// Part of the frame for the same reason `lead` is: rows the editor draws are rows it takes
-    /// back, and a mark belongs to the row it was written on.
     pub prompt_mark: &'a str,
     /// `OSC 133;B`, drawn where the prompt ends and the text begins.
     pub input_mark: &'a str,
 }
 
 /// Where the row's cells landed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Placed {
     /// What to write, starting from column 0 of the prompt's row.
     pub text: String,
@@ -66,6 +62,16 @@ pub struct Placed {
     pub cursor_row: usize,
     /// Which column, counting from 0.
     pub cursor_col: usize,
+    /// Rows occupied by `divider` above `OSC 133;A`.
+    pub divider_rows: usize,
+    /// Rows occupied by `top_left`/`top_right` above the input row.
+    pub top_rows: usize,
+    /// 0-based column where `top_right` was placed, if drawn.
+    pub top_right_col: Option<usize>,
+    /// 0-based column where `right` was placed, if drawn.
+    pub right_col: Option<usize>,
+    /// Rows occupied by `footer` below the input row.
+    pub footer_rows: usize,
 }
 
 /// How wide the prompt prints.
@@ -112,8 +118,6 @@ pub fn place(row: &Row) -> Placed {
     let cols = row.cols.max(1);
     let prompt_cells = advance_cells(0, row.prompt, cols);
 
-    // Where the cursor sits, in cells from the start of the prompt. Measured from the *plain*
-    // text so a colour escape between two characters cannot move it.
     let before: String = row.plain.chars().take(row.cursor).collect();
     let cursor_cells = advance_cells(prompt_cells, &before, cols);
 
@@ -121,47 +125,75 @@ pub fn place(row: &Row) -> Placed {
     let used = advance_cells(line_cells, row.hint, cols);
 
     let mut out = String::new();
-    // `\r\n` and not `\n`: the terminal is in raw mode, so a bare newline steps down without
-    // returning and the prompt would start under the end of whatever was above it.
     for _ in 0..row.lead {
         out.push_str("\r\n");
     }
-    // After the lead, so the mark lands on the row the prompt is actually on. Neither mark
-    // measures: both are escapes, and the cell counts above come from the text, not from `out`.
     out.push_str(row.prompt_mark);
+    let mut divider_rows = 0usize;
+    if !row.divider.is_empty() {
+        out.push_str(&clip_ansi(row.divider, cols));
+        out.push_str("\r\n");
+        divider_rows = 1;
+    }
+
+    let mut top_rows = 0usize;
+    let mut top_right_col = None;
+    if !row.top_left.is_empty() || !row.top_right.is_empty() {
+        let top_used = advance_cells(0, row.top_left, cols);
+        out.push_str(row.top_left);
+        if !row.top_right.is_empty() && top_used < cols {
+            let right_cells = display_width(row.top_right);
+            if right_cells < cols - top_used {
+                let col = cols - right_cells + 1;
+                out.push_str(&format!("\x1b[{col}G"));
+                out.push_str(row.top_right);
+                top_right_col = Some(col - 1);
+            }
+        }
+        out.push_str("\r\n");
+        top_rows = physical_rows(top_used.max(1), cols);
+    }
+
     out.push_str(row.prompt);
     out.push_str(row.input_mark);
-    out.push_str(row.text);
+    if row.text.contains('\n') {
+        for (idx, part) in row.text.split('\n').enumerate() {
+            if idx > 0 {
+                out.push_str("\r\n");
+            }
+            out.push_str(part);
+        }
+    } else {
+        out.push_str(row.text);
+    }
     out.push_str(row.hint);
 
-    // The right prompt goes on the first row only, and only when there is a gap to put it in.
-    // One column of breathing room, so it never abuts the text — and if it does not fit it is
-    // simply not drawn, which is the only honest answer for something optional.
+    let mut right_col = None;
     if !row.right.is_empty() && used < cols {
         let right_cells = display_width(row.right);
-        // Strictly less, so there is always at least one blank column between the line and the
-        // right prompt. Equal would let them touch, which reads as one run of text.
         if right_cells < cols - used {
             let col = cols - right_cells + 1;
             out.push_str(&format!("\x1b[{col}G"));
             out.push_str(row.right);
+            right_col = Some(col - 1);
         }
     }
 
-    // The block is as tall as the *content* needs — the hint is part of it, since it is drawn and
-    // therefore occupies cells, even though the cursor never goes there.
-    let rows = physical_rows(used, cols) + row.lead;
+    let input_rows = physical_rows(used, cols);
+    let mut footer_rows = 0usize;
+    if !row.footer.is_empty() {
+        out.push_str("\r\n");
+        out.push_str(&clip_ansi(row.footer, cols));
+        footer_rows = 1;
+    }
 
-    // **The cursor is counted the way the rows are, and that is the whole of this.** A line filled
-    // to exactly the width occupies *one* row — the terminal leaves the cursor in the last column
-    // with a wrap pending rather than moving down — and `physical_rows` says so. Dividing gave the
-    // cursor row *after* it: with 40 cells in 40 columns, `rows` was 1 and `cursor_row` was 1, a row
-    // outside the block. `session` feeds that back as the next frame's `from_row`, so the redraw
-    // moved up one row too many and its `ESC[J` erased the line above — the previous command's
-    // output, gone on the next keystroke, at every width the line happened to be a multiple of.
+    let rows = row.lead + divider_rows + top_rows + input_rows + footer_rows;
     let (cursor_row, cursor_col) = match cursor_cells {
-        0 => (row.lead, 0),
-        n => (physical_rows(n, cols) - 1 + row.lead, (n - 1) % cols + 1),
+        0 => (row.lead + divider_rows + top_rows, 0),
+        n => (
+            physical_rows(n, cols) - 1 + row.lead + divider_rows + top_rows,
+            (n - 1) % cols + 1,
+        ),
     };
 
     Placed {
@@ -169,7 +201,49 @@ pub fn place(row: &Row) -> Placed {
         rows,
         cursor_row,
         cursor_col,
+        divider_rows,
+        top_rows,
+        top_right_col,
+        right_col,
+        footer_rows,
     }
+}
+
+/// Clip an ANSI-styled single-line string to `max_cols` visible cells, preserving SGR escapes.
+fn clip_ansi(s: &str, max_cols: usize) -> String {
+    let mut out = String::new();
+    let mut cols = 0usize;
+    let mut chars = s.chars().peekable();
+    let mut had_escape = false;
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            had_escape = true;
+            out.push(c);
+            if matches!(chars.peek(), Some('[')) {
+                out.push(chars.next().unwrap());
+                for ch in chars.by_ref() {
+                    out.push(ch);
+                    if ('@'..='~').contains(&ch) {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        if c == '\n' || c == '\r' {
+            break;
+        }
+        let w = crate::dropdown::display_width(&c.to_string());
+        if cols + w > max_cols {
+            break;
+        }
+        cols += w;
+        out.push(c);
+    }
+    if had_escape {
+        out.push_str("\x1b[0m");
+    }
+    out
 }
 
 #[cfg(test)]

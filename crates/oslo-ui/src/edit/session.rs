@@ -12,7 +12,7 @@ use crate::term::{InputEvent, Keys, PasteError, Restore, Screen};
 use std::io::Write;
 
 mod answer;
-pub use answer::{KeyHook, Placed};
+pub use answer::{ClickOutcome, KeyHook, Placed, PromptClickEvent};
 
 mod assist;
 pub use assist::{Assist, NoAssist};
@@ -41,34 +41,16 @@ impl Session {
     pub fn apply(&mut self, key: Key, assist: &mut dyn Assist) -> Step {
         let changed = |yes: bool| Step::Continue { redraw: yes };
 
-        // **A resize is not a keystroke and never reaches a binding.** It arrives through the key
-        // reader only because that is where the editor is waiting; letting it fall through would
-        // hand `oslo.keys` and vi a key nobody pressed.
-        //
-        // The prompt is invalidated as well as the row redrawn: a prompt that measures the
-        // terminal — one with a right-aligned segment, or any external one told `$cols` — is
-        // wrong at the new width, and redrawing the old string would just re-place a stale one.
         if key == Key::Resized {
             crate::prompt::invalidate();
             return changed(true);
         }
         let chain = self.last_arg.take();
 
-        // **The `key` hook sees the keystroke before anything else, ordinary characters included.**
-        //
-        // First, because a hook that cannot see a key before its binding runs cannot implement the
-        // thing it exists for — deciding what a key *means*. That is also why it can answer with a
-        // whole line: an observer would not need one.
-        //
-        // Gated on `watches_keys` so a session with no handler attached pays one atomic load per
-        // keystroke rather than building the line to hand over. It is the only method on `Assist`
-        // that runs for every key including the ones nobody bound, so it is the only one where
-        // that distinction is worth drawing.
         if assist.watches_keys()
             && let Some(hook) = assist.key_hook(key, &self.buffer.text(), self.buffer.cursor())
         {
             return match hook {
-                // Nothing happened and nothing is redrawn — the key is simply gone.
                 KeyHook::Swallow => changed(false),
                 KeyHook::Line(placed) => {
                     self.buffer.set(&placed.text, placed.cursor);
@@ -83,44 +65,14 @@ impl Session {
             };
         }
 
-        // **A key the config bound wins over everything, vi included.**
-        //
-        // Before vi rather than after, and that ordering is load-bearing: vi mode is on by
-        // default, and it reads `Alt(x)` as Esc-then-`x` so that leaving insert mode at speed
-        // works. That would make every `oslo.keys["alt-…"]` binding unreachable for most users —
-        // an explicit binding has to beat a heuristic about what someone probably meant.
         if let Some(bound) = assist.binding(key) {
             return self.perform(bound, assist, chain);
         }
 
-        // Tab twice on an empty line switches language — the fallback for a terminal that cannot
-        // deliver Shift+Tab. See `shortcuts::tab`.
-        //
-        // **After the hook and after the bindings**, both deliberately: the `key` hook is
-        // documented to see every keystroke before anything acts on it, and a config that bound
-        // Tab to something meant it. This is oslo's own default, and a default is the thing that
-        // gives way.
         if let Some(step) = shortcuts::tab(self, key) {
             return step;
         }
 
-        // **Right at the end of the line takes the ghost suggestion**, and moves the cursor
-        // everywhere else. One key doing both jobs is fish's `forward-char`, and it is the key
-        // people reach for — Tab opens the dropdown when there is a choice to make, Right says
-        // "yes, that one". `hint_text` answers `None` unless the cursor is already at the end, so
-        // Right mid-line is unaffected and needs no check here.
-        //
-        // **Not in vi's normal mode.** There `l` and Right are a motion, and a motion has to be a
-        // motion — `d<Right>` deletes a character, and a Right that inserted text instead would
-        // make the operator do something no vi user asked for. Insert and replace are where text
-        // gets added, so that is where a key can add some.
-        //
-        // Above vi rather than in the keymap because vi sees the key first and would move the
-        // cursor before the keymap ever ran.
-        //
-        // A correction is taken by the same key under the same rule, and only when there was no
-        // suggestion to take — the two are drawn in the same place and never at once, so one key
-        // accepting whichever is showing is the only thing that could be meant.
         if key == Key::Right
             && self.mode() != Some(super::vi::Mode::Normal)
             && (self.take_hint(true, assist) || self.take_repair(assist))
@@ -211,22 +163,32 @@ impl Session {
             Action::Complete | Action::CompleteBack => Step::OpenCompletion {
                 backwards: matches!(action(key), Action::CompleteBack),
             },
-            Action::HistoryPrev => match assist.history_prev(&self.buffer.text()) {
-                Some(line) => {
-                    let end = line.chars().count();
-                    self.buffer.set(&line, end);
-                    changed(true)
+            Action::HistoryPrev => {
+                if self.buffer.move_up() {
+                    return changed(true);
                 }
-                None => changed(false),
-            },
-            Action::HistoryNext => match assist.history_next() {
-                Some(line) => {
-                    let end = line.chars().count();
-                    self.buffer.set(&line, end);
-                    changed(true)
+                match assist.history_prev(&self.buffer.text()) {
+                    Some(line) => {
+                        let end = line.chars().count();
+                        self.buffer.set(&line, end);
+                        changed(true)
+                    }
+                    None => changed(false),
                 }
-                None => changed(false),
-            },
+            }
+            Action::HistoryNext => {
+                if self.buffer.move_down() {
+                    return changed(true);
+                }
+                match assist.history_next() {
+                    Some(line) => {
+                        let end = line.chars().count();
+                        self.buffer.set(&line, end);
+                        changed(true)
+                    }
+                    None => changed(false),
+                }
+            }
             // Insert on a history entry copies it; on anything else it does nothing, because
             // there is no entry to copy and inventing one from the typed line would put words
             // on the clipboard nobody recalled.
@@ -287,38 +249,46 @@ pub use outcome::Outcome;
 /// changed, so a prompt that runs another program still runs it once per line while typing, and
 /// once more per mode change. It is never called per keystroke.
 pub fn read_line(
-    render: &mut dyn FnMut() -> (String, String),
+    render: &mut dyn FnMut() -> crate::prompt::parts::PromptParts,
     initial: (&str, usize),
     assist: &mut dyn Assist,
 ) -> Outcome {
     if !crate::term::draws() {
-        return read_plain(&render().0);
+        return read_plain(&render().left);
     }
     let Some(mut raw) = Restore::enter(Screen::Line) else {
-        return read_plain(&render().0);
+        return read_plain(&render().left);
     };
     let mut session = Session::new(initial.0, initial.1);
     let mouse_events = raw.mouse_events();
-    // **Before the first frame, or the frame lands on somebody else's row.** A command that ended
-    // without a trailing newline leaves the cursor partway along a row that has its output on it,
-    // and a prompt drawn from there overwrites the output outright. See `term::freshline`.
-    //
-    // Whatever was typed while the query was in flight is prepended to the key reader's buffer,
-    // after the bytes that were already waiting — those arrived first.
     let mut pending = raw.take_pending();
-    pending.extend(crate::term::freshline::ensure(raw.fd()));
+    let (pos, fl_pending) = crate::term::freshline::ensure_and_position(raw.fd());
+    pending.extend(fl_pending);
+    let mut output_row: Option<usize> = pos.map(|(r, _)| r);
+    let mut pinned_top: Option<usize> = None;
     let mut keys = Keys::editor(raw.fd(), pending, mouse_events);
     let synchronized = crate::term::capability::snapshot().synchronized_output;
     let mut at_row = 0usize;
     let mut out = std::io::stderr();
+    if crate::prompt::parts::effective_position() == crate::prompt::parts::PromptPosition::Top {
+        let gap = crate::prompt::parts::block_gap();
+        if gap > 0 && output_row.is_some_and(|r| r > 1) {
+            let _ = out.write_all("\r\n".repeat(gap).as_bytes());
+            let _ = out.flush();
+            if let Some(r) = output_row.as_mut() {
+                *r = r.saturating_add(gap);
+            }
+        }
+    }
     let mut drawn = false;
     let mut idle = false;
     let mut tracker = Tracker::new();
     let mut layers = crate::prompt::layer::PromptLayerEmitter::new();
     let mut repaint = true;
-    // Rendered once up front, then only when an input to it has moved.
     let mut seen = crate::prompt::generation();
-    let (mut prompt, mut right) = render();
+    let mut parts = render();
+    let mut active_regions: Vec<crate::prompt::parts::ClickRegion> = Vec::new();
+    let mut active_top_rows = 0usize;
 
     loop {
         if let Some(mode) = session.mode()
@@ -334,37 +304,62 @@ pub fn read_line(
         }
         tracker.sync_vi_op(&session, &mut out);
 
-        // **A frame of an animation is a rebuild, not just a repaint.** The moving part is inside
-        // the prompt, so the string itself has to be made again — but without saying anything
-        // changed, which would drag every other segment through `git` with it. See
-        // `crate::prompt::animation`.
         let ticked = crate::prompt::tick_due();
-        // Cheap enough to ask every frame: one relaxed load, and equal almost always.
         let now = crate::prompt::generation();
         if now != seen || ticked {
             seen = now;
-            (prompt, right) = render();
-            // A prompt that rebuilt itself has to reach the screen even if the last key moved
-            // nothing — an async prompt arriving is exactly that case.
+            parts = render();
             repaint = true;
         }
-        let (prompt, right) = (prompt.as_str(), right.as_str());
 
         if repaint {
+            let (norm_parts, auto_promoted) = parts.normalize_for_style();
+            let prev_pin = pinned_top;
+            pinned_top =
+                frame::compute_pinned_top(&norm_parts, &session, assist, &mut output_row, &mut out);
             let placed = frame::paint_active(
                 &mut out,
                 at_row,
-                prompt,
-                right,
+                &norm_parts,
                 &session,
                 assist,
                 synchronized,
                 &mut layers,
+                pinned_top,
+                prev_pin,
             );
             at_row = placed.cursor_row;
+            active_top_rows = placed.divider_rows + placed.top_rows;
             let cols = crate::dropdown::terminal_cols();
-            let lead = crate::transcript::lead();
-            tracker.flush(prompt, &session, &placed, cols, lead, assist, &mut out);
+            let effective_right_col = placed.right_col.or_else(|| {
+                if crate::prompt::layer::right_overlay_active() && !norm_parts.has_top() {
+                    let rw = crate::prompt::printed_width(&norm_parts.right);
+                    (rw > 0 && cols > rw + 1).then(|| cols.saturating_sub(rw))
+                } else {
+                    None
+                }
+            });
+            active_regions = crate::prompt::parts::resolve_regions(
+                placed.divider_rows,
+                placed.top_rows,
+                placed.top_right_col,
+                effective_right_col,
+                auto_promoted,
+            );
+            let lead = if pinned_top.is_some() {
+                0
+            } else {
+                frame::active_lead()
+            };
+            tracker.flush(
+                &norm_parts.left,
+                &session,
+                &placed,
+                cols,
+                lead,
+                assist,
+                &mut out,
+            );
         }
 
         // **`post-prompt`: the prompt is now on the screen.** Once per line, not once per frame —
@@ -414,7 +409,7 @@ pub fn read_line(
             InputEvent::Focus(focused) => {
                 let changed = crate::prompt::set_focused(focused);
                 if changed && focused {
-                    Tracker::emit_focus_wake(&mut out, prompt, right, at_row);
+                    Tracker::emit_focus_wake(&mut out, &parts.left, &parts.right, at_row);
                 } else if focused {
                     frame::sync_cursor(&mut out, &session);
                 }
@@ -426,42 +421,49 @@ pub fn read_line(
                 repaint = changed;
                 continue;
             }
-            // A prompt rebuilt itself behind the editor. `repaint` is already true and the
-            // generation check at the top of the loop picks the new text up.
             InputEvent::Refreshed => continue,
             InputEvent::Mouse(event) => {
-                if event.pressed
-                    && event.button == crate::term::mouse::Button::Left
-                    && !event.shift
-                    && !event.alt
-                    && !event.ctrl
-                {
-                    let capabilities = crate::term::capability::snapshot();
-                    if capabilities.semantic_clicks {
-                        let cursor = super::layout::cursor_for_cell(
-                            prompt,
-                            &session.buffer.text(),
-                            crate::dropdown::terminal_cols(),
-                            event.row,
-                            event.column,
-                        );
-                        session.buffer.set_cursor(cursor);
-                    } else if capabilities.legacy_clicks {
-                        let (position, pending) = crate::term::mouse::cursor_position(raw.fd());
-                        keys.extend_pending(pending);
-                        if let Some((cursor_row, _)) = position {
-                            let top = cursor_row.saturating_sub(at_row);
-                            if let Some(row) = event.row.checked_sub(top) {
-                                let cursor = super::layout::cursor_for_cell(
-                                    prompt,
-                                    &session.buffer.text(),
-                                    crate::dropdown::terminal_cols(),
-                                    row,
-                                    event.column,
-                                );
-                                session.buffer.set_cursor(cursor);
-                            }
+                let (norm_parts, _) = parts.normalize_for_style();
+                match frame::handle_mouse(
+                    event,
+                    raw.fd(),
+                    &mut keys,
+                    at_row,
+                    pinned_top,
+                    active_top_rows,
+                    &norm_parts,
+                    &active_regions,
+                    &mut session,
+                    assist,
+                ) {
+                    ClickOutcome::Unhandled => {}
+                    ClickOutcome::Redraw => {
+                        crate::prompt::invalidate();
+                        repaint = true;
+                    }
+                    ClickOutcome::Line(placed) => {
+                        session.buffer.set(&placed.text, placed.cursor);
+                        if placed.submit {
+                            return ending::leave(
+                                Step::Accept {
+                                    erase: placed.erase,
+                                },
+                                &mut session,
+                                ending::Leaving {
+                                    out: &mut out,
+                                    parts: &parts,
+                                    assist,
+                                    at_row,
+                                    synchronized,
+                                    tracker: &mut tracker,
+                                    layers: &mut layers,
+                                    pinned_top,
+                                    output_row,
+                                },
+                            );
                         }
+                        crate::prompt::invalidate();
+                        repaint = true;
                     }
                 }
                 continue;
@@ -537,8 +539,7 @@ pub fn read_line(
                 return frame::toggle_language(
                     &mut out,
                     at_row,
-                    prompt,
-                    right,
+                    &parts,
                     &session,
                     assist,
                     synchronized,
@@ -549,6 +550,8 @@ pub fn read_line(
                 Tracker::emit_now(&mut out, &Pending::Clear);
                 frame::clear_screen(&mut out, &mut layers);
                 at_row = 0;
+                output_row = Some(1);
+                pinned_top = None;
                 crate::transcript::blanked();
                 tracker.clear_semantic();
             }
@@ -558,13 +561,14 @@ pub fn read_line(
                     &mut session,
                     ending::Leaving {
                         out: &mut out,
-                        prompt,
-                        right,
+                        parts: &parts,
                         assist,
                         at_row,
                         synchronized,
                         tracker: &mut tracker,
                         layers: &mut layers,
+                        pinned_top,
+                        output_row,
                     },
                 );
             }
@@ -573,7 +577,9 @@ pub fn read_line(
 }
 mod accept;
 mod frame;
-use frame::{draw, first_word, into_at, next_input, read_plain};
+#[cfg(test)]
+use frame::draw;
+use frame::{first_word, into_at, next_input, read_plain};
 
 #[path = "session/keys.rs"]
 mod keys;

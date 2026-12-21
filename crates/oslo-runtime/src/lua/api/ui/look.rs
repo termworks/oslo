@@ -21,13 +21,84 @@ use oslo_ui::theme::{Color, Style};
 
 use super::prompt::{flag, maybe, size};
 
+pub(crate) struct RichItems {
+    pub labels: Vec<String>,
+    pub values: Vec<String>,
+    pub badges: Vec<String>,
+    pub badge_styles: Vec<Option<Style>>,
+    pub details: Vec<String>,
+}
+
+pub(crate) fn rich_items(table: &Table, name: &str) -> Result<RichItems, LuaError> {
+    let mut out = RichItems {
+        labels: Vec::new(),
+        values: Vec::new(),
+        badges: Vec::new(),
+        badge_styles: Vec::new(),
+        details: Vec::new(),
+    };
+    let Value::Table(list) = table.get(&Value::str(name)) else {
+        return Ok(out);
+    };
+    let list = list.borrow();
+    let mut index = 1i64;
+    loop {
+        match list.get(&Value::int(index)) {
+            Value::Str(s) => {
+                out.labels.push(s.to_string());
+                out.values.push(String::new());
+                out.badges.push(String::new());
+                out.badge_styles.push(None);
+                out.details.push(String::new());
+            }
+            Value::Table(entry) => {
+                let entry = entry.borrow();
+                let label = maybe(&entry, "label")
+                    .or_else(|| maybe(&entry, "text"))
+                    .or_else(|| maybe(&entry, "name"))
+                    .or_else(|| maybe(&entry, "value"))
+                    .unwrap_or_default();
+                let value = maybe(&entry, "value").unwrap_or_default();
+                let badge = maybe(&entry, "badge")
+                    .or_else(|| maybe(&entry, "kind"))
+                    .unwrap_or_default();
+                let detail = maybe(&entry, "detail")
+                    .or_else(|| maybe(&entry, "desc"))
+                    .or_else(|| maybe(&entry, "description"))
+                    .unwrap_or_default();
+                let bbg = colour(&entry, "badge_bg")?;
+                let bfg = colour(&entry, "badge_fg")?;
+                let bstyle = if bbg.is_some() || bfg.is_some() {
+                    Some(Style {
+                        fg: Some(bfg.unwrap_or(Color::Indexed(233))),
+                        bg: bbg,
+                        ..Style::default()
+                    })
+                } else {
+                    None
+                };
+                out.labels.push(label);
+                out.values.push(value);
+                out.badges.push(badge);
+                out.badge_styles.push(bstyle);
+                out.details.push(detail);
+            }
+            _ => break,
+        }
+        index += 1;
+    }
+    Ok(out)
+}
+
 /// The look a table asks for, starting from whatever preset it named.
 pub(crate) fn look_of(t: &Table) -> Result<Look, LuaError> {
     // The preset is applied first and whole, so `look = "history"` plus one field is "that look,
     // with this changed" rather than a pile of fields that have to agree with each other.
     let mut look = match maybe(t, "look").or_else(|| maybe(t, "preset")) {
         Some(name) => Preset::parse(&name)
-            .ok_or_else(|| LuaError::new(format!("{name}: look is plain, history or menu")))?
+            .ok_or_else(|| {
+                LuaError::new(format!("{name}: look is plain, history, menu or dropdown"))
+            })?
             .look(),
         None => Look::default(),
     };
@@ -130,13 +201,23 @@ pub(crate) fn look_of(t: &Table) -> Result<Look, LuaError> {
     Ok(look)
 }
 
-/// A colour field, refused by name rather than ignored — a misspelt colour that silently did
-/// nothing is the failure this whole module is arranged to avoid.
+/// A colour field, refused by name rather than ignored — accepts both strings and 0..=255 indices.
 fn colour(t: &Table, name: &str) -> Result<Option<Color>, LuaError> {
-    let Some(text) = maybe(t, name) else {
-        return Ok(None);
-    };
-    Color::parse(&text)
-        .map(Some)
-        .ok_or_else(|| LuaError::new(format!("{text}: not a colour")))
+    match t.get_str(name) {
+        Value::Nil => Ok(None),
+        Value::Number(n) => {
+            let idx = n.as_int().ok_or_else(|| {
+                LuaError::new(format!("{name}: palette index must be an integer"))
+            })?;
+            let byte = u8::try_from(idx)
+                .map_err(|_| LuaError::new(format!("{name}: {idx} is outside 0..=255")))?;
+            Ok(Color::parse(&byte.to_string()))
+        }
+        Value::Str(text) => Color::parse(&text)
+            .map(Some)
+            .ok_or_else(|| LuaError::new(format!("{text}: not a colour"))),
+        _ => Err(LuaError::new(format!(
+            "{name}: expected colour string or palette index"
+        ))),
+    }
 }

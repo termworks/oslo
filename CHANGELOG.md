@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.10.24] - 2026-12-21
+
+### <!-- 0 -->⛰️  Features
+
+- Add modern style, clicks, and menus
+
 ## [0.10.23] - 2026-12-20
 
 ### <!-- 1 -->🐛 Bug Fixes

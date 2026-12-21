@@ -152,6 +152,7 @@ pub fn input(spec: &Input) -> Answer<String> {
             | Key::ToggleScope
             | Key::BackTab
             | Key::Submit
+            | Key::Newline
             | Key::CtrlTab
             | Key::Function(_)
             | Key::Ctrl(_)

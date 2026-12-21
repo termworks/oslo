@@ -125,9 +125,28 @@ come to mean subtly different things.
 --no-legend                                   --legend-gap N       --fullscreen
 ```
 
-The list widgets take the look as well: `--look`, `--filter-at top|bottom`, `--reverse`,
-`--marker`, `--prompt`, `--placeholder`, `--slot-left`, `--slot-right`, `--list-width`,
-`--surface-rows`, `--list-gap`, `--list-pad`, `--surface`, `--stripe`.
+The list widgets take the look as well: `--look` (`plain`, `history`, `menu`, `dropdown`),
+`--filter-at top|bottom`, `--reverse`, `--marker`, `--prompt`, `--placeholder`, `--slot-left`,
+`--slot-right`, `--list-width`, `--surface-rows`, `--list-gap`, `--list-pad`, `--surface`,
+`--stripe`.
+
+From Lua (`oslo.ui.choose` / `oslo.ui.filter`), additional anchored dropdown fields are available
+for prompt-click popups:
+
+```lua
+oslo.ui.choose{
+  items = { "main", "feature/boxed-blocks" },  -- or { { label = ..., value = ..., badge = ..., detail = ... } }
+  look = "dropdown",      -- matches oslo's Tab completion dropdown (theme.pager bg/sel_bg + ▶ marker)
+  x = ev.region_col,      -- anchor 0-based left column
+  attach = true,          -- dock flush against the active prompt without clearing surrounding columns
+  legend = false,
+  border = "none",
+}
+```
+
+Colour fields in Lua (`bg`, `border_fg`, `row_bg`, `row_fg`, `sel_bg`, `sel_fg`, `surface`,
+`stripe`, `accent`, `badge_bg`, `badge_fg`) accept both named/hex strings and integer `0..=255`
+palette indices.
 
 Colours come from the theme (`oslo.theme`), so a widget matches the shell it was asked from without
 being told anything. `filter` takes its fuzziness from `oslo.completion.fuzzy` for the same reason —

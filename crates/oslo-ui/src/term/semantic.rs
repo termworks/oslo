@@ -155,9 +155,12 @@ impl SemanticSession {
             {
                 String::new()
             }
-            SemanticProtocol::Osc133 => {
-                osc133::prompt_start(&self.aid, kind, self.capabilities.semantic_clicks)
-            }
+            SemanticProtocol::Osc133 => osc133::prompt_start(
+                &self.aid,
+                kind,
+                self.capabilities.effective_clicks().0,
+                crate::prompt::parts::frame_active_prompt(),
+            ),
             SemanticProtocol::Vscode633 if kind == PromptKind::Primary => vscode::prompt_start(),
             SemanticProtocol::Vscode633 => String::new(),
         }

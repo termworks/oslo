@@ -102,9 +102,8 @@ pub fn action(key: Key) -> Action {
         Key::Clear => Action::KillToStart,
 
         Key::Accept => Action::Accept,
-        // Ctrl+Enter, and Alt+Enter where that cannot arrive — both decode to `Submit` on
-        // purpose, see `term::input`. Always sends, whatever Enter has been set to do.
         Key::Submit => Action::Accept,
+        Key::Newline => Action::Insert('\n'),
         Key::Abort => Action::Abort,
         Key::ToggleScope => Action::Complete,
         Key::BackTab => Action::CompleteBack,

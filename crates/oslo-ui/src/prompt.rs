@@ -581,20 +581,18 @@ pub fn refreshing() -> bool {
     crate::pending::outstanding()
 }
 
-#[path = "prompt/hold.rs"]
-pub mod hold;
-
 #[path = "prompt/animation.rs"]
 mod animation;
+#[path = "prompt/hold.rs"]
+pub mod hold;
 pub use animation::{animate_in, content_generation, settle as settle_animation, tick_due};
-
 #[path = "prompt/focus.rs"]
 mod focus;
 pub use focus::{focused, set_focused};
-
 #[path = "prompt/continuation.rs"]
 mod continuation;
 pub use continuation::{block_depth, continuation_marker};
-
 #[path = "prompt/layer.rs"]
 pub mod layer;
+#[path = "prompt/parts.rs"]
+pub mod parts;

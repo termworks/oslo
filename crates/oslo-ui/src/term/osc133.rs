@@ -5,12 +5,19 @@ use super::semantic::PromptKind;
 const OSC: &str = "\x1b]133;";
 const ST: &str = "\x1b\\";
 
-pub fn prompt_start(aid: &str, kind: PromptKind, semantic_clicks: bool) -> String {
+pub fn prompt_start(aid: &str, kind: PromptKind, semantic_clicks: bool, framed: bool) -> String {
     match kind {
-        PromptKind::Primary if semantic_clicks => {
-            sequence(&format!("A;cl=line;click_events=2;aid={}", clean_aid(aid)))
+        PromptKind::Primary => {
+            let mut body = String::from("A");
+            if semantic_clicks {
+                body.push_str(";cl=line;click_events=2");
+            }
+            if framed {
+                body.push_str(";frame=1");
+            }
+            body.push_str(&format!(";aid={}", clean_aid(aid)));
+            sequence(&body)
         }
-        PromptKind::Primary => sequence(&format!("A;aid={}", clean_aid(aid))),
         PromptKind::Continuation => sequence(&format!("A;k=s;aid={}", clean_aid(aid))),
         PromptKind::Right => String::new(),
     }
@@ -74,8 +81,12 @@ mod tests {
     #[test]
     fn lifecycle_fields_are_encoded_and_terminated() {
         assert_eq!(
-            prompt_start("12-start", PromptKind::Primary, false),
+            prompt_start("12-start", PromptKind::Primary, false, false),
             "\x1b]133;A;aid=12-start\x1b\\"
+        );
+        assert_eq!(
+            prompt_start("12-start", PromptKind::Primary, false, true),
+            "\x1b]133;A;frame=1;aid=12-start\x1b\\"
         );
         assert_eq!(input_start("12-start"), "\x1b]133;B;aid=12-start\x1b\\");
         assert_eq!(
@@ -91,11 +102,18 @@ mod tests {
     #[test]
     fn semantic_clicks_are_primary_prompt_properties() {
         assert_eq!(
-            prompt_start("12-start", PromptKind::Primary, true),
+            prompt_start("12-start", PromptKind::Primary, true, false),
             "\x1b]133;A;cl=line;click_events=2;aid=12-start\x1b\\"
         );
-        assert!(!prompt_start("12-start", PromptKind::Continuation, true).contains("click_events"));
-        assert_eq!(prompt_start("12-start", PromptKind::Right, true), "");
+        assert_eq!(
+            prompt_start("12-start", PromptKind::Primary, true, true),
+            "\x1b]133;A;cl=line;click_events=2;frame=1;aid=12-start\x1b\\"
+        );
+        assert!(
+            !prompt_start("12-start", PromptKind::Continuation, true, true)
+                .contains("click_events")
+        );
+        assert_eq!(prompt_start("12-start", PromptKind::Right, true, true), "");
     }
 
     #[test]

@@ -28,6 +28,14 @@ use crate::theme;
 pub struct Choice {
     pub header: String,
     pub items: Vec<String>,
+    /// Optional per-item return values (defaults to `items[i]`).
+    pub values: Vec<String>,
+    /// Optional per-item middle pill badges (completion-dropdown style).
+    pub badges: Vec<String>,
+    /// Optional per-item badge style overrides.
+    pub badge_styles: Vec<Option<theme::Style>>,
+    /// Optional per-item right-hand detail strings.
+    pub details: Vec<String>,
     /// Let the person check more than one.
     pub multi: bool,
     /// Narrow the list as they type.
@@ -40,18 +48,9 @@ pub struct Choice {
     pub chrome: super::chrome::Chrome,
     /// Where the filter sits and what colour the rows take. See `super::look`.
     pub look: super::look::Look,
-    /// Offer what was typed as a new entry, labelled with this. `{}` stands for the query.
-    ///
-    /// **A row, not a second prompt.** The alternative — picking from a list and then being asked
-    /// a separate question for a name — is two widgets to answer one question, and the answer to
-    /// "which one" is often "a new one". The row appears only when the query names nothing already
-    /// in the list, so it never competes with an entry you meant to pick.
+    /// Offer what was typed as a new entry, labelled with this (`{}` stands for the query).
     pub create: Option<String>,
-    /// Let Delete take a row out, asking with this label first. `{}` stands for the row.
-    ///
-    /// **Armed in the row itself rather than in a question over the top.** The list is drawn in
-    /// place and a yes/no panel would cover the thing being asked about; the row saying what the
-    /// next press does is the question, and it is where the eye already is.
+    /// Let Delete take a row out, asking with this label first (`{}` stands for the row).
     pub remove: Option<String>,
 }
 
@@ -75,6 +74,10 @@ impl Default for Choice {
         Choice {
             header: String::new(),
             items: Vec::new(),
+            values: Vec::new(),
+            badges: Vec::new(),
+            badge_styles: Vec::new(),
+            details: Vec::new(),
             multi: false,
             filter: false,
             height: 10,
@@ -217,10 +220,16 @@ fn run(spec: &Choice) -> Answer<Outcome> {
         let room = spec.chrome.room();
 
         if !spec.header.is_empty() {
+            let mut hstyle = ui.question;
+            if let Some(bg) = spec.chrome.bg {
+                hstyle.bg = Some(bg);
+                if let Some(fg) = spec.look.row.fg {
+                    hstyle.fg = Some(fg);
+                }
+            }
             frame.push_str(&format!(
                 "\r\n\r\x1b[K{}",
-                ui.question
-                    .paint(&truncate_to_width(&spec.header, room), depth)
+                hstyle.paint(&truncate_to_width(&spec.header, room), depth)
             ));
         }
         // **The caret and the checkbox are two columns, not one.** They answer different
@@ -254,6 +263,9 @@ fn run(spec: &Choice) -> Answer<Outcome> {
                         false => String::new(),
                     },
                     marked: checked[item],
+                    badge: spec.badges.get(item).cloned().unwrap_or_default(),
+                    badge_style: spec.badge_styles.get(item).copied().flatten(),
+                    detail: spec.details.get(item).cloned().unwrap_or_default(),
                     ..Row::new(String::new())
                 }
             })
@@ -319,16 +331,23 @@ fn run(spec: &Choice) -> Answer<Outcome> {
                 return Answer::Given(Outcome::New(query));
             }
             Key::Accept => {
+                let value_of = |i: usize| {
+                    spec.values
+                        .get(i)
+                        .filter(|v| !v.is_empty())
+                        .cloned()
+                        .unwrap_or_else(|| spec.items[i].clone())
+                };
                 let picked: Vec<String> = if spec.multi {
                     let explicit: Vec<String> = (0..spec.items.len())
                         .filter(|&i| checked[i])
-                        .map(|i| spec.items[i].clone())
+                        .map(value_of)
                         .collect();
                     // Nothing checked means the row under the cursor, so Enter always answers.
                     if explicit.is_empty() {
                         shown
                             .get(selected)
-                            .map(|&i| vec![spec.items[i].clone()])
+                            .map(|&i| vec![value_of(i)])
                             .unwrap_or_default()
                     } else {
                         explicit
@@ -336,7 +355,7 @@ fn run(spec: &Choice) -> Answer<Outcome> {
                 } else {
                     shown
                         .get(selected)
-                        .map(|&i| vec![spec.items[i].clone()])
+                        .map(|&i| vec![value_of(i)])
                         .unwrap_or_default()
                 };
                 panel.close();
@@ -362,6 +381,12 @@ fn run(spec: &Choice) -> Answer<Outcome> {
                 if let Some(&item) = shown.get(selected) {
                     checked[item] = !checked[item];
                 }
+            }
+            Key::ToggleScope if !shown.is_empty() => {
+                selected = (selected + 1) % shown.len();
+            }
+            Key::BackTab if !spec.multi && !shown.is_empty() => {
+                selected = selected.checked_sub(1).unwrap_or(shown.len() - 1);
             }
             Key::Char(' ') if spec.multi && !spec.filter => {
                 if let Some(&item) = shown.get(selected) {

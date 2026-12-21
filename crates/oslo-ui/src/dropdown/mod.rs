@@ -134,12 +134,15 @@ impl DropdownMenu {
         let wanted = crate::settings::current().completion.max_rows;
         menu.max_visible = wanted.min(width::terminal_rows().saturating_sub(3)).max(1);
 
-        // Rows currently reserved below the prompt. See the comment in the loop.
+        // Rows currently reserved below the prompt, or highest row drawn above a pinned prompt.
         let mut reserved = 0usize;
+        let (pinned_top, _) = crate::prompt::parts::pinned_bounds();
+        let open_above = pinned_top > 2;
+        if open_above {
+            menu.max_visible = menu.max_visible.min(pinned_top.saturating_sub(2)).max(1);
+        }
 
         let selected = loop {
-            // The width is re-queried every frame: the terminal can be resized while the menu is
-            // open, and a stale width is exactly the state that overwrites the prompt.
             let (rendered, num_lines) = render_vertical_dropdown_at_width(
                 &menu.candidates,
                 menu.selected_index,
@@ -148,23 +151,20 @@ impl DropdownMenu {
                 terminal_cols(),
                 typed,
             );
-            // **Reserve the rows before drawing into them.** Drawing first and walking back up
-            // afterwards is what ate the prompt: near the bottom of the screen the newlines make
-            // the terminal *scroll*, so the cursor ends up fewer rows down than were printed, and
-            // moving up by the full count lands above the prompt — where the erase then removes
-            // it. Pressing the arrow keys made it worse each frame.
-            //
-            // Printing the newlines first makes any scroll happen while the cursor is still ours
-            // to account for: after moving back up the same number, the prompt is wherever the
-            // scroll left it, and every frame after this one is a redraw in place.
-            // Where the cursor is: past the prompt and whatever of the word has been typed. Coming
-            // back is a *move* rather than a terminal restore, so the column has to be known.
             let column = indent_cols + display_width(typed);
-            write_fd(keys.fd(), reserve_rows(num_lines, &mut reserved).as_bytes());
-            write_fd(
-                keys.fd(),
-                draw_below(&rendered, num_lines, column).as_bytes(),
-            );
+            if open_above {
+                reserved = reserved.max(num_lines);
+                write_fd(
+                    keys.fd(),
+                    draw_above(&rendered, num_lines, reserved, pinned_top).as_bytes(),
+                );
+            } else {
+                write_fd(keys.fd(), reserve_rows(num_lines, &mut reserved).as_bytes());
+                write_fd(
+                    keys.fd(),
+                    draw_below(&rendered, num_lines, column).as_bytes(),
+                );
+            }
 
             let Some(event) = keys.read_event() else {
                 break None;
@@ -206,13 +206,14 @@ impl DropdownMenu {
             }
         };
 
-        // Erase what was drawn, from one row below the prompt to the end of the screen. `\x1b[B`
-        // rather than a newline: the reserved rows already exist, and a newline at the bottom of
-        // the screen would scroll again.
-        write_fd(
-            keys.fd(),
-            erase_below(reserved, indent_cols + display_width(typed)).as_bytes(),
-        );
+        if open_above {
+            write_fd(keys.fd(), erase_above(reserved, pinned_top).as_bytes());
+        } else {
+            write_fd(
+                keys.fd(),
+                erase_below(reserved, indent_cols + display_width(typed)).as_bytes(),
+            );
+        }
         selected
     }
 }
@@ -299,6 +300,35 @@ fn draw_below(rendered: &str, rows: usize, column: usize) -> String {
     out.push('\r');
     if column > 0 {
         out.push_str(&format!("\x1b[{column}C"));
+    }
+    out
+}
+
+/// Draw `rendered` in the rows immediately above a bottom-pinned prompt.
+fn draw_above(rendered: &str, rows: usize, max_reserved: usize, pinned_top: usize) -> String {
+    let erase_top = pinned_top.saturating_sub(max_reserved).max(1);
+    let draw_top = pinned_top.saturating_sub(rows).max(1);
+    let mut out = String::new();
+    for r in erase_top..draw_top {
+        out.push_str(&format!("\x1b[{r};1H\x1b[2K"));
+    }
+    let body = rendered.strip_prefix("\r\n").unwrap_or(rendered);
+    for (idx, line) in body.split("\r\n").enumerate() {
+        let r = draw_top + idx;
+        if r >= pinned_top {
+            break;
+        }
+        out.push_str(&format!("\x1b[{r};1H\x1b[2K{line}"));
+    }
+    out
+}
+
+/// Clear rows drawn above a bottom-pinned prompt.
+fn erase_above(reserved: usize, pinned_top: usize) -> String {
+    let top = pinned_top.saturating_sub(reserved).max(1);
+    let mut out = String::new();
+    for r in top..pinned_top {
+        out.push_str(&format!("\x1b[{r};1H\x1b[2K"));
     }
     out
 }

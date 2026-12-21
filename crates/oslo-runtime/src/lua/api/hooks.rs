@@ -188,6 +188,10 @@ pub const HOOKS: &[Hook] = &[
         name: "on-sync",
         answers: false,
     },
+    Hook {
+        name: "on-prompt-click",
+        answers: true,
+    },
 ];
 
 /// The moments something on a hot path has to ask about, by index into [`HOOKS`].

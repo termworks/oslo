@@ -20,6 +20,7 @@
 use oslo_ui::prompt::layer::{
     PromptLayerChrome, PromptPillChrome, PromptSlotMeta, PromptUikitOverrides,
 };
+use oslo_ui::prompt::parts::SlotRegion;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -28,6 +29,7 @@ struct FrameEntry {
     text: String,
     hold: Duration,
     meta: Option<PromptSlotMeta>,
+    regions: Vec<SlotRegion>,
 }
 
 pub(super) struct Strip {
@@ -39,7 +41,7 @@ pub(super) struct Strip {
 
 impl Strip {
     /// The frame due now, or `None` once the horizon has passed.
-    fn due(&self) -> Option<(&str, Option<&PromptSlotMeta>)> {
+    fn due(&self) -> Option<(&str, Option<&PromptSlotMeta>, &[SlotRegion])> {
         let elapsed = self.began.elapsed();
         if elapsed >= self.horizon || self.frames.is_empty() {
             return None;
@@ -49,18 +51,22 @@ impl Strip {
             return self
                 .frames
                 .first()
-                .map(|f| (f.text.as_str(), f.meta.as_ref()));
+                .map(|f| (f.text.as_str(), f.meta.as_ref(), f.regions.as_slice()));
         }
         let mut at = Duration::from_nanos((elapsed.as_nanos() % cycle.as_nanos()) as u64);
         for frame in &self.frames {
             if at < frame.hold {
-                return Some((frame.text.as_str(), frame.meta.as_ref()));
+                return Some((
+                    frame.text.as_str(),
+                    frame.meta.as_ref(),
+                    frame.regions.as_slice(),
+                ));
             }
             at -= frame.hold;
         }
         self.frames
             .last()
-            .map(|f| (f.text.as_str(), f.meta.as_ref()))
+            .map(|f| (f.text.as_str(), f.meta.as_ref(), f.regions.as_slice()))
     }
 }
 
@@ -218,6 +224,40 @@ fn parse_pills(val: &serde_json::Value) -> Vec<PromptPillChrome> {
         .collect()
 }
 
+fn parse_regions(val: &serde_json::Value) -> Vec<SlotRegion> {
+    let Some(list) = val.as_array() else {
+        return Vec::new();
+    };
+    list.iter()
+        .filter_map(|item| {
+            let id = json_str(item, "id");
+            let col = item
+                .get("x")
+                .or_else(|| item.get("col"))
+                .and_then(|v| v.as_u64())? as usize;
+            let row = item
+                .get("y")
+                .or_else(|| item.get("row"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0) as usize;
+            let len = item
+                .get("width")
+                .or_else(|| item.get("len"))
+                .and_then(|v| v.as_u64())? as usize;
+            if id.is_empty() || len == 0 {
+                return None;
+            }
+            Some(SlotRegion {
+                id,
+                value: json_str(item, "value"),
+                row,
+                col,
+                len,
+            })
+        })
+        .collect()
+}
+
 fn parse_slot_meta(obj: &serde_json::Value) -> Option<PromptSlotMeta> {
     let layer = obj.get("layer").and_then(parse_chrome);
     let pills = obj.get("pills").map(parse_pills).unwrap_or_default();
@@ -228,8 +268,10 @@ fn parse_slot_meta(obj: &serde_json::Value) -> Option<PromptSlotMeta> {
     }
 }
 
-/// Parse a single `--layer-meta` JSON response (`{"mode":"line","text":...,"layer":...,"pills":...}`).
-pub(super) fn parse_layer_meta(out: &str) -> Option<(String, Option<PromptSlotMeta>)> {
+/// Parse a single `--layer-meta` JSON response (`{"mode":"line","text":...,"layer":...,"regions":...}`).
+pub(super) fn parse_layer_meta(
+    out: &str,
+) -> Option<(String, Option<PromptSlotMeta>, Vec<SlotRegion>)> {
     let trimmed = out.trim();
     if !trimmed.starts_with('{') {
         return None;
@@ -240,13 +282,15 @@ pub(super) fn parse_layer_meta(out: &str) -> Option<(String, Option<PromptSlotMe
     }
     let has_meta_keys = parsed.get("layer").is_some()
         || parsed.get("pills").is_some()
+        || parsed.get("regions").is_some()
         || parsed.get("mode").and_then(|v| v.as_str()) == Some("line");
     if !has_meta_keys {
         return None;
     }
     let text = parsed.get("text")?.as_str()?.to_string();
     let meta = parse_slot_meta(&parsed);
-    Some((text, meta))
+    let regions = parsed.get("regions").map(parse_regions).unwrap_or_default();
+    Some((text, meta, regions))
 }
 
 /// A filmstrip reply: `{"frames":[{"text":…,"next_frame_ms":N}, …]}`.
@@ -261,10 +305,12 @@ pub(super) fn parse_strip(out: &str, horizon: Duration) -> Option<Strip> {
             .and_then(|v| v.as_u64())
             .unwrap_or(0);
         let meta = parse_slot_meta(frame);
+        let regions = frame.get("regions").map(parse_regions).unwrap_or_default();
         frames.push(FrameEntry {
             text,
             hold: Duration::from_millis(hold),
             meta,
+            regions,
         });
     }
     (!frames.is_empty()).then_some(Strip {
@@ -280,6 +326,11 @@ fn meta_cache() -> &'static Mutex<HashMap<String, Option<PromptSlotMeta>>> {
     META.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+fn region_cache() -> &'static Mutex<HashMap<String, Vec<SlotRegion>>> {
+    static REGIONS: OnceLock<Mutex<HashMap<String, Vec<SlotRegion>>>> = OnceLock::new();
+    REGIONS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 pub(super) fn publish_cached_meta(slot: &str, key: &str) {
     if slot.is_empty() {
         return;
@@ -288,6 +339,11 @@ pub(super) fn publish_cached_meta(slot: &str, key: &str) {
         && let Some(meta) = guard.get(key)
     {
         oslo_ui::prompt::layer::publish_slot(slot, meta.clone());
+    }
+    if let Ok(guard) = region_cache().lock()
+        && let Some(regions) = guard.get(key)
+    {
+        oslo_ui::prompt::parts::publish_regions(slot, regions.clone());
     }
 }
 
@@ -302,15 +358,19 @@ pub(super) fn absorb(
         && let Some(mut strip) = parse_strip(&out, horizon)
     {
         strip.sig = sig;
-        let (text, meta) = strip
+        let (text, meta, regions) = strip
             .due()
-            .map(|(t, m)| (t.to_string(), m.cloned()))
+            .map(|(t, m, r)| (t.to_string(), m.cloned(), r.to_vec()))
             .unwrap_or_default();
         if !slot.is_empty() {
             oslo_ui::prompt::layer::publish_slot(slot, meta.clone());
+            oslo_ui::prompt::parts::publish_regions(slot, regions.clone());
         }
         if let Ok(mut guard) = meta_cache().lock() {
             guard.insert(key.to_string(), meta);
+        }
+        if let Ok(mut guard) = region_cache().lock() {
+            guard.insert(key.to_string(), regions);
         }
         if let Ok(mut held) = strips().lock() {
             held.insert(key.to_string(), strip);
@@ -318,21 +378,29 @@ pub(super) fn absorb(
         remember(key, text.clone());
         return text;
     }
-    if let Some((text, meta)) = parse_layer_meta(&out) {
+    if let Some((text, meta, regions)) = parse_layer_meta(&out) {
         if !slot.is_empty() {
             oslo_ui::prompt::layer::publish_slot(slot, meta.clone());
+            oslo_ui::prompt::parts::publish_regions(slot, regions.clone());
         }
         if let Ok(mut guard) = meta_cache().lock() {
             guard.insert(key.to_string(), meta);
+        }
+        if let Ok(mut guard) = region_cache().lock() {
+            guard.insert(key.to_string(), regions);
         }
         remember(key, text.clone());
         return text;
     }
     if !slot.is_empty() {
         oslo_ui::prompt::layer::publish_slot(slot, None);
+        oslo_ui::prompt::parts::publish_regions(slot, Vec::new());
     }
     if let Ok(mut guard) = meta_cache().lock() {
         guard.insert(key.to_string(), None);
+    }
+    if let Ok(mut guard) = region_cache().lock() {
+        guard.insert(key.to_string(), Vec::new());
     }
     remember(key, out.clone());
     out
@@ -368,6 +436,9 @@ pub(super) fn clear_strip_and_meta() {
     if let Ok(mut guard) = meta_cache().lock() {
         guard.clear();
     }
+    if let Ok(mut guard) = region_cache().lock() {
+        guard.clear();
+    }
 }
 
 pub(super) fn playing(slot: &str, key: &str, sig: &[String]) -> Option<String> {
@@ -376,9 +447,10 @@ pub(super) fn playing(slot: &str, key: &str, sig: &[String]) -> Option<String> {
     if strip.sig != sig {
         return None;
     }
-    let (text, meta) = strip.due()?;
+    let (text, meta, regions) = strip.due()?;
     if !slot.is_empty() {
         oslo_ui::prompt::layer::publish_slot(slot, meta.cloned());
+        oslo_ui::prompt::parts::publish_regions(slot, regions.to_vec());
     }
     Some(text.to_string())
 }
@@ -407,6 +479,7 @@ mod tests {
             text: t.to_string(),
             hold: Duration::from_millis(100),
             meta: None,
+            regions: Vec::new(),
         };
         let strip = Strip {
             frames: vec![mk("a"), mk("b")],
@@ -414,7 +487,7 @@ mod tests {
             horizon: Duration::from_millis(1000),
             sig: Vec::new(),
         };
-        assert_eq!(strip.due().map(|(t, _)| t), Some("a"));
+        assert_eq!(strip.due().map(|(t, _, _)| t), Some("a"));
 
         let mid = Strip {
             frames: vec![mk("a"), mk("b")],
@@ -422,7 +495,7 @@ mod tests {
             horizon: Duration::from_millis(1000),
             sig: Vec::new(),
         };
-        assert_eq!(mid.due().map(|(t, _)| t), Some("b"));
+        assert_eq!(mid.due().map(|(t, _, _)| t), Some("b"));
 
         let spent = Strip {
             frames: vec![mk("a"), mk("b")],
@@ -435,8 +508,8 @@ mod tests {
 
     #[test]
     fn parses_single_layer_meta_json_with_pills() {
-        let raw = r##"{"mode":"line","text":"~/src > ","layer":{"panel_bg":"#1e1e2e","backdrop_blur":18,"radius":10},"pills":[{"x":0,"width":5,"fill":"#313244","a":85,"r":6}]}"##;
-        let (text, meta) = parse_layer_meta(raw).expect("layer meta json");
+        let raw = r##"{"mode":"line","text":"~/src > ","layer":{"panel_bg":"#1e1e2e","backdrop_blur":18,"radius":10},"pills":[{"x":0,"width":5,"fill":"#313244","a":85,"r":6}],"regions":[{"id":"directory","x":0,"y":0,"width":5,"height":1,"value":"/home/me/src"}]}"##;
+        let (text, meta, regions) = parse_layer_meta(raw).expect("layer meta json");
         assert_eq!(text, "~/src > ");
         let meta = meta.expect("slot meta");
         let chrome = meta.layer.expect("layer chrome");
@@ -448,6 +521,9 @@ mod tests {
         assert_eq!(meta.pills[0].bg, "#313244");
         assert_eq!(meta.pills[0].alpha, 85);
         assert_eq!(meta.pills[0].radius, 6);
+        assert_eq!(regions.len(), 1);
+        assert_eq!(regions[0].id, "directory");
+        assert_eq!(regions[0].value, "/home/me/src");
         assert!(parse_layer_meta("~/plain > ").is_none());
     }
 }

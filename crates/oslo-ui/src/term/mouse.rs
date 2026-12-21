@@ -19,7 +19,7 @@ pub struct Event {
 
 pub const ENABLE: &[u8] = b"\x1b[?1000h\x1b[?1006h";
 pub const DISABLE: &[u8] = b"\x1b[?1006l\x1b[?1000l";
-const CURSOR_POSITION_QUERY: &[u8] = b"\x1b[?6n";
+const CURSOR_POSITION_QUERY: &[u8] = b"\x1b[6n";
 
 pub fn cursor_position(fd: i32) -> (Option<(usize, usize)>, Vec<u8>) {
     let (reply, pending) =
@@ -38,7 +38,7 @@ fn position_reply(bytes: &[u8]) -> super::query::ReplyMatch {
     {
         return ReplyMatch::Prefix;
     }
-    if !bytes.starts_with(b"\x1b[?") {
+    if !bytes.starts_with(b"\x1b[") {
         return ReplyMatch::Reject;
     }
     let Some(&last) = bytes.last() else {
@@ -59,9 +59,10 @@ fn position_reply(bytes: &[u8]) -> super::query::ReplyMatch {
 }
 
 fn parse_position(bytes: &[u8]) -> Option<(usize, usize)> {
-    let body = std::str::from_utf8(bytes)
-        .ok()?
-        .strip_prefix("\x1b[?")?
+    let raw = std::str::from_utf8(bytes).ok()?;
+    let body = raw
+        .strip_prefix("\x1b[?")
+        .or_else(|| raw.strip_prefix("\x1b["))?
         .strip_suffix('R')?;
     let (row, column) = body.split_once(';')?;
     Some((
@@ -123,15 +124,16 @@ mod tests {
 
     #[test]
     fn cursor_positions_are_zero_based() {
-        assert_eq!(CURSOR_POSITION_QUERY, b"\x1b[?6n");
+        assert_eq!(CURSOR_POSITION_QUERY, b"\x1b[6n");
+        assert_eq!(parse_position(b"\x1b[12;4R"), Some((11, 3)));
         assert_eq!(parse_position(b"\x1b[?12;4R"), Some((11, 3)));
         assert_eq!(parse_position(b"\x1b[?12;4;1R"), None);
         assert_eq!(
-            position_reply(b"\x1b[?12;"),
+            position_reply(b"\x1b[12;"),
             crate::term::query::ReplyMatch::Prefix
         );
         assert_eq!(
-            position_reply(b"\x1b[?12;4R"),
+            position_reply(b"\x1b[12;4R"),
             crate::term::query::ReplyMatch::Complete
         );
     }

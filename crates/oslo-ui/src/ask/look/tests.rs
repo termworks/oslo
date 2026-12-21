@@ -256,19 +256,13 @@ fn the_cursor_and_the_checkbox_are_two_columns() {
             text: "alpha".to_string(),
             lead: "◉ ".to_string(),
             marked: true,
-            trail: String::new(),
-            meta: Vec::new(),
-            matchable: true,
-            tint: None,
+            ..Row::new("")
         },
         Row {
             text: "beta".to_string(),
             lead: "◯ ".to_string(),
             marked: false,
-            trail: String::new(),
-            meta: Vec::new(),
-            matchable: true,
-            tint: None,
+            ..Row::new("")
         },
     ];
     let drawn: Vec<String> = Look::default()
@@ -291,12 +285,8 @@ fn a_trail_keeps_its_room() {
     };
     let rows = vec![Row {
         text: "a very long command line that will not fit beside it".to_string(),
-        lead: String::new(),
-        marked: false,
         trail: " 118×".to_string(),
-        meta: Vec::new(),
-        matchable: true,
-        tint: None,
+        ..Row::new("")
     }];
     let drawn: Vec<String> = look
         .frame(&rows, &view(1, 1))

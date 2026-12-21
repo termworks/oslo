@@ -92,6 +92,8 @@ pub enum Preset {
     History,
     /// Rows on a surface with no stripes — a menu that reads as one block.
     Menu,
+    /// Completion-style borderless floating dropdown with ` ▶ ` marker, badge pills, and details.
+    Dropdown,
 }
 
 impl Preset {
@@ -100,6 +102,7 @@ impl Preset {
             "plain" | "none" | "default" => Some(Preset::Plain),
             "history" | "finder" | "atuin" => Some(Preset::History),
             "menu" | "block" => Some(Preset::Menu),
+            "dropdown" | "completion" | "pager" => Some(Preset::Dropdown),
             _ => None,
         }
     }
@@ -149,10 +152,6 @@ impl Preset {
                 let pager = &theme::current().pager;
                 Look {
                     surface: pager.bg,
-                    // The rows take the surface too, which is the difference between this and
-                    // `History`: there is no stripe, so the colour is the only thing saying where
-                    // the block starts and stops. A menu with a tinted filter above untinted rows
-                    // reads as two things rather than one.
                     row: Style {
                         bg: pager.bg,
                         ..pager.text
@@ -163,6 +162,26 @@ impl Preset {
                     },
                     width: Width::Full,
                     pad: 1,
+                    ..plain
+                }
+            }
+            Preset::Dropdown => {
+                let pager = &theme::current().pager;
+                Look {
+                    surface: pager.bg,
+                    marker: " ▶ ".to_string(),
+                    row: Style {
+                        bg: pager.bg,
+                        ..pager.text
+                    },
+                    selected: Style {
+                        bg: pager.sel_bg,
+                        ..pager.text_sel
+                    },
+                    accent: pager.text_sel,
+                    muted: pager.desc,
+                    width: Width::Content,
+                    pad: 0,
                     ..plain
                 }
             }

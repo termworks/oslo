@@ -206,6 +206,10 @@ pub fn clear_slots() {
 }
 
 fn resolve_left(caps: &Capabilities) -> Option<(PromptLayerChrome, Vec<PromptPillChrome>)> {
+    if crate::prompt::parts::frame_margins() {
+        // Under hexe in `modern` mode, hexe stages the unified `hexe.prompt.*` glass popover.
+        return None;
+    }
     let guard = store().lock().ok()?;
     if guard.mode == PromptLayerMode::Off {
         return None;
@@ -214,12 +218,20 @@ fn resolve_left(caps: &Capabilities) -> Option<(PromptLayerChrome, Vec<PromptPil
         return None;
     }
     let slot = guard.left.as_ref();
-    let chrome = match (slot.and_then(|s| s.layer.as_ref()), guard.defaults.as_ref()) {
+    let mut chrome = match (slot.and_then(|s| s.layer.as_ref()), guard.defaults.as_ref()) {
         (Some(c), Some(d)) if c.enabled => c.merge_defaults(d),
         (Some(c), None) if c.enabled => c.clone(),
         (None, Some(d)) if d.enabled => d.clone(),
         _ => return None,
     };
+    if crate::prompt::parts::style() == crate::prompt::parts::PromptStyle::Modern {
+        if chrome.uikit.role.is_empty() {
+            chrome.uikit.role = "prompt".to_string();
+        }
+        chrome.width = "full".to_string();
+        chrome.pad_x = chrome.pad_x.or(Some(10));
+        chrome.pad_y = chrome.pad_y.or(Some(5));
+    }
     let pills = slot.map(|s| s.pills.clone()).unwrap_or_default();
     Some((chrome, pills))
 }
@@ -227,6 +239,9 @@ fn resolve_left(caps: &Capabilities) -> Option<(PromptLayerChrome, Vec<PromptPil
 fn resolve_right_overlay(
     caps: &Capabilities,
 ) -> Option<(PromptLayerChrome, Vec<PromptPillChrome>)> {
+    if crate::prompt::parts::style() == crate::prompt::parts::PromptStyle::Modern {
+        return None;
+    }
     let guard = store().lock().ok()?;
     if guard.mode == PromptLayerMode::Off {
         return None;
@@ -389,7 +404,9 @@ impl PromptLayerEmitter {
                 self.last_left_shader = chrome.shader.clone();
             }
 
-            if prompt_w > 0 {
+            if prompt_w > 0
+                && crate::prompt::parts::style() != crate::prompt::parts::PromptStyle::Modern
+            {
                 let left_w = prompt_w.clamp(1, outer_w);
                 let left_h = prompt_rows.clamp(1, content_rows);
                 if !self.left_box_active {

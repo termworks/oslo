@@ -72,6 +72,7 @@ pub fn builtin_nav(env: &mut Environment, args: &[String]) -> Result<i32> {
         fullscreen: configured.fullscreen,
         align_x: oslo_ui::ask::chrome::Place::Center,
         align_y: configured.position,
+        ..Chrome::default()
     };
     let spec = Navigator {
         start,

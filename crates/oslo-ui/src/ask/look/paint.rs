@@ -26,6 +26,12 @@ pub struct Row {
     pub marked: bool,
     /// Drawn hard right on the row, after the text: an age, a count, a directory.
     pub trail: String,
+    /// Optional completion-style pill badge between label and detail (`file`, `branch`, `ssh`).
+    pub badge: String,
+    /// Optional explicit style for `badge` on unselected rows (defaults to `theme.pager.kind`).
+    pub badge_style: Option<Style>,
+    /// Optional right-aligned info column rendered after `badge` using `theme.pager.desc`.
+    pub detail: String,
     /// Fixed-width columns before the text: how long ago, how many times, how big.
     ///
     /// Right-aligned as a block and sized across the whole list, so they form columns down the
@@ -52,6 +58,9 @@ impl Row {
             lead: String::new(),
             marked: false,
             trail: String::new(),
+            badge: String::new(),
+            badge_style: None,
+            detail: String::new(),
             meta: Vec::new(),
             matchable: true,
             tint: None,
@@ -148,9 +157,38 @@ impl Look {
         // shift under you as it scrolls — which is the one thing that would undo the alignment
         // they exist for.
         let meta = meta_widths(rows);
+        let badge_w = rows
+            .iter()
+            .map(|r| printed_width(&r.badge))
+            .max()
+            .unwrap_or(0);
+        let detail_w = rows
+            .iter()
+            .map(|r| printed_width(&r.detail))
+            .max()
+            .unwrap_or(0);
+        let fill_content = self.width == Width::Content
+            && (self.row.bg.is_some() || self.selected.bg.is_some() || badge_w > 0 || detail_w > 0);
+        let content_w = if fill_content {
+            rows.iter()
+                .map(|r| printed_width(&r.text))
+                .max()
+                .unwrap_or(0)
+        } else {
+            0
+        };
         let mut list: Vec<String> = (0..view.height)
             .map(|at| match rows.get(view.offset + at) {
-                Some(row) => self.list_row(row, view.offset + at, view, &meta, depth),
+                Some(row) => self.list_row(
+                    row,
+                    view.offset + at,
+                    view,
+                    &meta,
+                    content_w,
+                    badge_w,
+                    detail_w,
+                    depth,
+                ),
                 // A blank row still takes the surface it would have had, so a half-empty list is a
                 // block with space in it rather than a block that stops early.
                 None => self.blank(view),
@@ -185,6 +223,19 @@ impl Look {
     /// `view.cols` is not read; only the counts a trail template might interpolate are.
     pub fn natural_width(&self, rows: &[Row], view: &View<'_>) -> usize {
         let meta: usize = meta_widths(rows).iter().map(|width| width + 1).sum();
+        let badge_w = rows
+            .iter()
+            .map(|r| printed_width(&r.badge))
+            .max()
+            .unwrap_or(0);
+        let detail_w = rows
+            .iter()
+            .map(|r| printed_width(&r.detail))
+            .max()
+            .unwrap_or(0);
+        let extra = if badge_w > 0 { badge_w + 3 } else { 0 }
+            + if detail_w > 0 { detail_w + 2 } else { 0 }
+            + usize::from(self.pad == 0 && (badge_w > 0 || detail_w > 0 || self.row.bg.is_some()));
         let marker = printed_width(&self.marker);
         rows.iter()
             .map(|row| {
@@ -194,6 +245,7 @@ impl Look {
                     + meta
                     + printed_width(&Look::fill(&row.trail, view))
                     + printed_width(&row.text)
+                    + extra
             })
             .max()
             .unwrap_or(0)
@@ -201,12 +253,16 @@ impl Look {
 
     /// One row: the marker, the lead, the meta columns, the text with its matches marked, and the
     /// trail.
+    #[allow(clippy::too_many_arguments)]
     fn list_row(
         &self,
         row: &Row,
         at: usize,
         view: &View<'_>,
         meta_widths: &[usize],
+        content_w: usize,
+        badge_w: usize,
+        detail_w: usize,
         depth: theme::Depth,
     ) -> String {
         let here = at == view.selected;
@@ -258,22 +314,68 @@ impl Look {
         }
 
         let trail = Look::fill(&row.trail, view);
+        let badge_extra = if badge_w > 0 { badge_w + 3 } else { 0 };
+        let detail_extra = if detail_w > 0 { detail_w + 2 } else { 0 };
+        let tail_pad =
+            usize::from(self.pad == 0 && (badge_w > 0 || detail_w > 0 || base.bg.is_some()));
         let used = self.pad * 2
             + marker_cells
             + printed_width(&row.lead)
             + meta_cells
+            + badge_extra
+            + detail_extra
+            + tail_pad
             + printed_width(&trail);
         let room = view.cols.saturating_sub(used).max(1);
         let shown = truncate_to_width(&row.text, room);
-        // Padded before painting, so the background reaches the trail rather than stopping at the
-        // last letter — which is the whole point of a full-width row.
         let text = match self.width {
             Width::Full => pad_to_width(&shown, room),
+            Width::Content if content_w > 0 => pad_to_width(&shown, content_w.min(room)),
             Width::Content => shown.clone(),
         };
 
+        let pager = theme::current().pager;
+        let badge_str = if badge_w > 0 {
+            let gap = on(Style::default()).paint(" ", depth);
+            if row.badge.is_empty() {
+                format!(
+                    "{gap}{}",
+                    on(Style::default()).paint(&" ".repeat(badge_w + 2), depth)
+                )
+            } else {
+                let inner = format!(
+                    " {} ",
+                    pad_to_width(&truncate_to_width(&row.badge, badge_w), badge_w)
+                );
+                let mut bstyle = row
+                    .badge_style
+                    .unwrap_or_else(|| pager.kind.for_kind(&row.badge));
+                if here && pager.kind_sel.is_some() {
+                    bstyle.bg = pager.kind_sel;
+                }
+                format!("{gap}{}", bstyle.paint(&inner, depth))
+            }
+        } else {
+            String::new()
+        };
+
+        let detail_str = if detail_w > 0 {
+            let gap = on(Style::default()).paint("  ", depth);
+            let padded_d = pad_to_width(&truncate_to_width(&row.detail, detail_w), detail_w);
+            let dstyle = if here { pager.desc_sel } else { pager.desc };
+            format!("{gap}{}", on(dstyle).paint(&padded_d, depth))
+        } else {
+            String::new()
+        };
+
+        let right_edge = if tail_pad > 0 {
+            on(Style::default()).paint(" ", depth)
+        } else {
+            on(Style::default()).paint(&pad, depth)
+        };
+
         format!(
-            "{}{}{}{}{}{}{}",
+            "{}{}{}{}{}{}{}{}{}",
             on(Style::default()).paint(&pad, depth),
             marker,
             lead,
@@ -282,8 +384,10 @@ impl Look {
                 true => self.hits(&text, &shown, view.query, on(base), depth),
                 false => on(base).paint(&text, depth),
             },
+            badge_str,
+            detail_str,
             on(self.muted).paint(&trail, depth),
-            on(Style::default()).paint(&pad, depth),
+            right_edge,
         )
     }
 

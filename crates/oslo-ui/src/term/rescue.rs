@@ -33,12 +33,12 @@ struct Saved {
     legacy_mouse: bool,
 }
 
-fn slot() -> &'static Mutex<Option<Saved>> {
-    static SLOT: OnceLock<Mutex<Option<Saved>>> = OnceLock::new();
-    SLOT.get_or_init(|| Mutex::new(None))
+fn slot() -> &'static Mutex<Vec<Saved>> {
+    static SLOT: OnceLock<Mutex<Vec<Saved>>> = OnceLock::new();
+    SLOT.get_or_init(|| Mutex::new(Vec::new()))
 }
 
-/// Note that the editor now holds the terminal, and how to give it back.
+/// Push a terminal-rescue frame when entering raw mode.
 pub(super) fn remember(
     fd: RawFd,
     original: &Termios,
@@ -48,8 +48,8 @@ pub(super) fn remember(
     legacy_mouse: bool,
 ) {
     install_hook();
-    if let Ok(mut slot) = slot().lock() {
-        *slot = Some(Saved {
+    if let Ok(mut stack) = slot().lock() {
+        stack.push(Saved {
             fd,
             original: original.clone(),
             alternate,
@@ -60,10 +60,10 @@ pub(super) fn remember(
     }
 }
 
-/// The editor has given the terminal back the ordinary way; there is nothing left to rescue.
+/// Pop the innermost terminal-rescue frame on ordinary drop.
 pub(super) fn forget() {
-    if let Ok(mut slot) = slot().lock() {
-        *slot = None;
+    if let Ok(mut stack) = slot().lock() {
+        stack.pop();
     }
 }
 
@@ -110,35 +110,30 @@ fn give_it_back() {
             let _ = nix::unistd::dup2(saved, target);
         }
     }
-    let Ok(mut slot) = slot().lock() else {
+    let Ok(mut stack) = slot().lock() else {
         return;
     };
-    let Some(saved) = slot.take() else {
-        return;
-    };
-
-    let mut sequence: Vec<u8> = Vec::new();
-    if saved.legacy_mouse {
-        sequence.extend_from_slice(super::mouse::DISABLE);
+    while let Some(saved) = stack.pop() {
+        let mut sequence: Vec<u8> = Vec::new();
+        if saved.legacy_mouse {
+            sequence.extend_from_slice(super::mouse::DISABLE);
+        }
+        if saved.kitty_keyboard {
+            sequence.extend_from_slice(super::keyboard::POP.as_bytes());
+        }
+        if saved.bracketed_paste {
+            sequence.extend_from_slice(super::BRACKETED_PASTE_DISABLE);
+            sequence.extend_from_slice(super::FOCUS_EVENTS_DISABLE);
+        }
+        sequence.extend_from_slice(match saved.alternate {
+            true => b"\x1b[?25h\x1b[?1049l".as_slice(),
+            false => b"\x1b[?25h".as_slice(),
+        });
+        // SAFETY: the shell's own controlling terminal, open for as long as the process is.
+        let handle = unsafe { std::os::fd::BorrowedFd::borrow_raw(saved.fd) };
+        write_all(handle, &sequence);
+        let _ = tcsetattr(handle, SetArg::TCSANOW, &saved.original);
     }
-    if saved.kitty_keyboard {
-        sequence.extend_from_slice(super::keyboard::POP.as_bytes());
-    }
-    if saved.bracketed_paste {
-        sequence.extend_from_slice(super::BRACKETED_PASTE_DISABLE);
-        sequence.extend_from_slice(super::FOCUS_EVENTS_DISABLE);
-    }
-    // The cursor comes back on either way; the alternate screen is left as well when it was entered.
-    sequence.extend_from_slice(match saved.alternate {
-        true => b"\x1b[?25h\x1b[?1049l".as_slice(),
-        false => b"\x1b[?25h".as_slice(),
-    });
-    // SAFETY: the shell's own controlling terminal, open for as long as the process is.
-    let handle = unsafe { std::os::fd::BorrowedFd::borrow_raw(saved.fd) };
-    write_all(handle, &sequence);
-
-    // Last, and the one that matters most: without it the user has no echo and no Ctrl-C.
-    let _ = tcsetattr(handle, SetArg::TCSANOW, &saved.original);
 }
 
 /// `write` straight at the descriptor, retrying a short write and a signal.
