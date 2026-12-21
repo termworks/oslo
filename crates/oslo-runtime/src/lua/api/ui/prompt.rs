@@ -108,24 +108,44 @@ fn named_values(table: &Table) -> Vec<(String, String)> {
     out
 }
 
+fn parse_color_field(
+    t: &Table,
+    name: &str,
+) -> Result<Option<theme::Color>, oslo_base::value::LuaError> {
+    match t.get_str(name) {
+        Value::Nil => Ok(None),
+        Value::Number(n) => {
+            let idx = n.as_int().ok_or_else(|| {
+                oslo_base::value::LuaError::new(format!("{name}: palette index must be an integer"))
+            })?;
+            let byte = u8::try_from(idx).map_err(|_| {
+                oslo_base::value::LuaError::new(format!("{name}: {idx} is outside 0..=255"))
+            })?;
+            Ok(theme::Color::parse(&byte.to_string()))
+        }
+        Value::Str(s) => theme::Color::parse(&s)
+            .map(Some)
+            .ok_or_else(|| oslo_base::value::LuaError::new(format!("{s}: not a colour"))),
+        _ => Err(oslo_base::value::LuaError::new(format!(
+            "{name}: expected colour string or palette index"
+        ))),
+    }
+}
+
 /// The chrome fields every widget accepts: `legend`, `border`, `fit`, `fullscreen`, `align_x`,
-/// `align_y`.
-///
-/// Read from the same options table the widget's own fields come from, because they *are* the
-/// widget's fields as far as a caller is concerned — nobody wants to pass two tables to ask a
-/// question. A name that is not a placement is refused rather than defaulted: `align_x = "centre"`
-/// works, `align_x = "centred"` says so.
+/// `align_y`, `x`/`col`, `attach`, `bg`.
 fn chrome_of(t: &Table) -> Result<Chrome, oslo_base::value::LuaError> {
     let mut chrome = Chrome::default();
-    // Absent leaves the default on, so `legend = false` is the only spelling that turns it off and
-    // `legend = nil` cannot mean "off" by accident.
     if let Value::Bool(shown) = t.get_str("legend") {
         chrome.legend = shown;
     }
     chrome.fullscreen = flag(t, "fullscreen") || flag(t, "alt");
-    // Absent keeps the default rather than zeroing it: a caller who set only `border` still wants
-    // the cell of padding that makes a box readable. `size` clamps at zero rather than one, which
-    // is the whole reason it exists — `padding_x = 0` must mean none.
+    chrome.attach = flag(t, "attach");
+    if let Value::Number(n) = t.get_str("x") {
+        chrome.anchor_x = n.as_int().map(|i| i.max(0) as usize);
+    } else if let Value::Number(n) = t.get_str("col") {
+        chrome.anchor_x = n.as_int().map(|i| i.max(0) as usize);
+    }
     chrome.padding_x = size(t, "padding_x", chrome.padding_x);
     chrome.padding_y = size(t, "padding_y", chrome.padding_y);
     chrome.legend_gap = size(t, "legend_gap", chrome.legend_gap);
@@ -133,11 +153,11 @@ fn chrome_of(t: &Table) -> Result<Chrome, oslo_base::value::LuaError> {
         chrome.border = Border::parse(&name)
             .ok_or_else(|| oslo_base::value::LuaError::new(format!("{name}: not a border")))?;
     }
-    if let Some(colour) = maybe(t, "border_fg") {
-        chrome.border_style =
-            theme::Style::fg(theme::Color::parse(&colour).ok_or_else(|| {
-                oslo_base::value::LuaError::new(format!("{colour}: not a colour"))
-            })?);
+    if let Some(c) = parse_color_field(t, "border_fg")? {
+        chrome.border_style = theme::Style::fg(c);
+    }
+    if let Some(c) = parse_color_field(t, "bg")?.or(parse_color_field(t, "fill_bg")?) {
+        chrome.bg = Some(c);
     }
     for (field, slot) in [("fit", 0), ("border_fit", 0)] {
         let _ = slot;
@@ -488,25 +508,24 @@ pub fn install(ui: &mut Table) {
 fn list_widget(args: &[Value], filtering: bool) -> Result<Value, oslo_base::value::LuaError> {
     let t = spec(args);
     let t = t.borrow();
-    let mut chosen = items(&t, "items");
-    if chosen.is_empty() {
-        // `oslo.ui.choose{"a", "b"}` — the list itself as the argument, which is what a Lua
-        // caller writes first and is worth accepting.
-        chosen = positional(&t);
+    let mut rich = super::look::rich_items(&t, "items")?;
+    if rich.labels.is_empty() {
+        rich.labels = positional(&t);
     }
     let multi = flag(&t, "multi");
     let settings = Choice {
         header: field(&t, "header"),
-        items: chosen,
+        items: rich.labels,
+        values: rich.values,
+        badges: rich.badges,
+        badge_styles: rich.badge_styles,
+        details: rich.details,
         multi,
         filter: filtering,
         height: count(&t, "height", 10),
         fuzzy: oslo_ui::settings::current().completion.fuzzy,
         chrome: chrome_of(&t)?,
         look: super::look::look_of(&t)?,
-        // `ui choose` and `ui filter` pick from what they were given; offering to invent a row —
-        // or to take one away, which the caller's list would know nothing about — would be
-        // answering a question the caller did not ask.
         create: None,
         remove: None,
     };

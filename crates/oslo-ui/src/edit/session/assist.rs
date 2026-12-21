@@ -5,7 +5,7 @@
 //! oslo-specific — highlighting, ghost hints, the completion dropdown, history, the Lua hooks —
 //! arrives here, which is what lets the state machine be tested with [`NoAssist`] and nothing else.
 
-use super::{Bound, Key, KeyHook, Placed};
+use super::{Bound, ClickOutcome, Key, KeyHook, Placed, PromptClickEvent};
 use crate::term::Keys;
 
 /// What the shell supplies to an editing session.
@@ -200,6 +200,16 @@ pub trait Assist {
         _check_word: bool,
     ) -> Option<super::super::semantic::LineAnalysis> {
         None
+    }
+
+    /// Handle a click on a named prompt region.
+    fn prompt_click(
+        &mut self,
+        _event: &PromptClickEvent,
+        _line: &str,
+        _cursor: usize,
+    ) -> ClickOutcome {
+        ClickOutcome::Unhandled
     }
 }
 

@@ -217,6 +217,7 @@ pub fn open(
             | Key::End
             | Key::BackTab
             | Key::Submit
+            | Key::Newline
             | Key::CtrlTab => {}
         }
     }

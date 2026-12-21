@@ -104,7 +104,7 @@ mod queue;
 pub(crate) use borrow::borrow_env;
 pub use hooks::{
     answer_hook_here, answer_hook_with, ask_hook_here, fire_at_here, key_hook_here,
-    key_hook_watched,
+    key_hook_watched, prompt_click_here,
 };
 #[cfg(feature = "plugin")]
 pub(crate) use plugin::load_plugin_file;
@@ -480,11 +480,29 @@ impl LuaEngine {
         if let Some(ms) = soonest {
             oslo_ui::prompt::animate_in(std::time::Duration::from_millis(ms));
         }
-        // Half the terminal at most: a prompt wider than that leaves no room to type, which is the
-        // thing the prompt exists to serve.
         let budget = ctx.cols.max(20) / 2;
         let kept = segment::fit(pieces, budget);
-        Some(kept.into_iter().map(|p| p.text).collect())
+        let mut regions = Vec::new();
+        let mut col = 0usize;
+        let mut out = String::new();
+        for p in kept {
+            if !p.name.is_empty() && p.width > 0 {
+                let value = oslo_ui::dropdown::width::without_escapes(&p.text)
+                    .trim()
+                    .to_string();
+                regions.push(oslo_ui::prompt::parts::SlotRegion {
+                    id: p.name,
+                    value,
+                    row: 0,
+                    col,
+                    len: p.width,
+                });
+            }
+            col += p.width;
+            out.push_str(&p.text);
+        }
+        oslo_ui::prompt::parts::publish_regions(key, regions);
+        Some(out)
     }
 
     /// The prompt function currently installed, if any.

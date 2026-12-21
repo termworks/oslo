@@ -117,10 +117,9 @@ impl Restore {
             Vec::new()
         };
         let kitty_keyboard = screen == Screen::Line && keyboard::supported();
-        let capabilities = capability::snapshot();
-        let mouse_events =
-            screen == Screen::Line && (capabilities.semantic_clicks || capabilities.legacy_clicks);
-        let legacy_mouse = screen == Screen::Line && capabilities.legacy_clicks;
+        let (sem_clicks, leg_clicks) = capability::snapshot().effective_clicks();
+        let mouse_events = screen == Screen::Line && (sem_clicks || leg_clicks);
+        let legacy_mouse = screen == Screen::Line && leg_clicks;
         let resume_kitty_keyboard =
             screen != Screen::Line && EDITOR_KITTY_ACTIVE.with(|active| active.replace(false));
         let resume_legacy_mouse = screen != Screen::Line

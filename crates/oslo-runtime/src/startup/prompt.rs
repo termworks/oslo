@@ -144,23 +144,37 @@ pub fn keep_alive(env: &Arc<Mutex<Environment>>, lua: &LuaEngine) {
 /// **What that costs is `$PS1`.** A prompt written as a shell variable is not rebuilt while a
 /// detached command runs; the one on screen stays. A prompt written in Lua, or handed to another
 /// program, is — which is every prompt this was built for.
-fn again() -> Option<(String, String)> {
+fn again() -> Option<oslo_ui::prompt::parts::PromptParts> {
     ALIVE.with(|slot| {
         let held = slot.borrow();
         let (_, lua) = held.as_ref()?;
-        // The status of the command before this one, which is what the prompt was drawn with and
-        // what it should keep saying — the command running now has not ended.
         let status = oslo_ui::prompt::hold::last_status();
         let facts = segment_context(status, Mode::Shell, None);
-        // Falls back the way the editor's own render does. Bailing here instead meant a config
-        // that styled only its *right* prompt never repainted at all — and the right prompt is
-        // where a directory and a spinner usually are, so that was every case this exists for.
+        let top_left = lua
+            .render_with("prompt.top_left", &facts)
+            .unwrap_or_default();
+        let top_right = lua
+            .render_with("prompt.top_right", &facts)
+            .unwrap_or_default();
         let left = lua
             .render_with("prompt.left", &facts)
             .unwrap_or_else(|| oslo_ui::prompt::render_default_left_prompt(status, "sh"));
         let right = lua
             .render_with("prompt.right", &facts)
             .unwrap_or_else(|| oslo_ui::prompt::render_default_right_prompt(status, None));
-        Some((left, right))
+        let footer = if oslo_ui::prompt::parts::footer_mode()
+            == oslo_ui::prompt::parts::PromptFooterMode::Custom
+        {
+            lua.render_with("prompt.footer", &facts).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        Some(oslo_ui::prompt::parts::PromptParts {
+            top_left,
+            top_right,
+            left,
+            right,
+            footer,
+        })
     })
 }

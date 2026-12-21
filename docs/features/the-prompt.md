@@ -345,6 +345,66 @@ Shell-side: `PS1`, `PS2`, `RPS1` or `RPROMPT`, `PROMPT_COMMAND`, and `$OSLO_MODE
 the prompt is drawn so a `PS1` can say which language it is prompting for. `OSLO_TIME_PROMPT=1`
 reports where each prompt's time went, on stderr, one line per prompt.
 
+### Classic vs. modern prompts, bottom-pinning, and clickable regions
+
+`oslo.prompt.style` selects between two prompt layouts:
+
+- **`"classic"` (default):** strictly 1 line (`left` + `right`), inline at the top of the current
+  cursor position (`position` is forced to `"top"`, `top_left`/`top_right`/`footer` are ignored),
+  with full support for clickable prompt buttons and completion-style dropdown menus.
+- **`"modern"`:** always 2+ lines (info/buttons on Row 1, input on Row 2, plus optional `footer` on
+  Row 3). If `top_left`/`top_right` are not set explicitly, `oslo` automatically promotes `left` and
+  `right` (including their clickable regions) onto Row 1 and places a clean `❯ ` input prompt on
+  Row 2. `modern` may sit at the top or pinned to the bottom (`position = "bottom"`), works
+  standalone in `oslo`, and emits explicit `OSC 133;A;...;frame=1` so `hexe` can draw a padded box
+  border around the active prompt.
+
+```lua
+oslo.prompt.style = "modern"      -- "classic" (default, 1 line top-only) | "modern" (2+ lines)
+oslo.prompt.position = "bottom"   -- "top" (default) | "bottom" | "bottom_chat" (modern only)
+oslo.prompt.top_left = ...        -- optional info row above the input line (modern)
+oslo.prompt.top_right = ...       -- right-aligned info row above the input line (modern)
+oslo.prompt.footer = true         -- true/"auto" (contextual hints) | string | function | false
+oslo.prompt.divider = true        -- subtle full-width hairline above the active prompt
+oslo.prompt.gap = 1               -- blank rows between committed blocks (0..=2)
+oslo.prompt.clicks = "auto"       -- "auto" | "semantic" | "legacy" | "off"
+```
+
+When `top_left` or `top_right` is set, submitting a command collapses the extra prompt chrome
+(`top_left`, `top_right`, `right`, `divider`, `footer`) so scrollback records only the executed
+command and its output. `Shift+Enter` inserts a literal newline inside the composer while `Enter`
+submits.
+
+Any prompt segment rendered by `oslo.segment` or an external painter emitting `"regions"` via
+`--layer-meta` (such as `pixy`) can be clicked in **any** terminal — no multiplexer required. Under
+hosts supporting `OSC 133;A;click_events=2` (`hexe`, `kitty`, `ghostty`, `WezTerm`), `oslo` uses
+semantic clicks; in standalone terminals, registering any `oslo.prompt.on_click.*` handler
+automatically enables standard SGR mouse tracking at the prompt and disables it before commands run.
+Both `position = "top"` and `position = "bottom"` work purely inside standalone `oslo`:
+
+```lua
+oslo.prompt.on_click.git_branch = function(ev)
+  -- ev: { region, value, slot, button, row, col, region_col, region_width, shift, alt, ctrl }
+  local pick = oslo.ui.choose{
+    items = branches,
+    look = "dropdown",
+    x = ev.region_col,
+    attach = true,
+    legend = false,
+    border = "none",
+  }
+  if pick then
+    return { text = "git switch " .. pick, submit = true }
+  end
+  return { redraw = true }
+end
+```
+
+Handlers may be registered per region via `oslo.prompt.on_click.<id> = fn` or globally via
+`oslo.on.prompt_click(fn)`. A handler returns `nil` (pass through), `{ redraw = true }`, or
+`{ text = "...", submit = bool, erase = bool }`. Under `hexe` (`HEXE_PANE_UUID`), `oslo` also
+enables `osc133_cmdline_url` so `OSC 133;C` carries the exact raw command text.
+
 ## Measurements
 
 `OSLO_TIME_PROMPT=1`, release build, in a pty, in this repository, built-in prompt on both sides:
@@ -373,8 +433,9 @@ prompt` at ~33 ms against a 10 ms deadline, which is why a missed deadline is re
 - A segment is never told it was dropped; `Rendered` carries the name, but nothing reports it.
 - The fitting budget is fixed at `max(cols, 20) / 2`. Only whole segments are dropped — one that
   would rather shorten itself has to do it in its own `render`, from `ctx.cols`.
-- A prompt is one row. There is no multi-line prompt key, and the right prompt is drawn on the first
-  row only.
+- Clickable prompt regions use `OSC 133;A;click_events=2` when supported, or automatic SGR mouse
+  reporting (`?1000h`/`?1006h`) while at the prompt when `oslo.prompt.on_click.*` handlers are
+  registered (disable with `oslo.prompt.clicks = "off"`).
 - The vi mode letter is redrawn mid-line only for the built-in prompt, or for a prompt whose three
   mode variants come out the same width. Anything else catches up at the next prompt.
 - `$PS1` cannot draw a Lua line's prompt, and there is no `PS1`-equivalent for `transient` or
@@ -397,6 +458,8 @@ prompt` at ~33 ms against a 10 ms deadline, which is why a missed deadline is re
 | `crates/oslo-runtime/src/startup/read.rs` | the render closure, the transient prompt, the vi variants |
 | `crates/oslo-runtime/src/startup/timing.rs` | `OSLO_TIME_PROMPT` |
 | `crates/oslo-ui/src/prompt.rs` | `git_branch`, `measured_width`, the generation and refresh counters |
+| `crates/oslo-ui/src/prompt/parts.rs` | `PromptParts`, `PromptPosition`, `ClickRegion`, `resolve_regions`, `default_footer` |
 | `crates/oslo-ui/src/row.rs` | `note_row`, `repaint`, `rewind_after_readline` |
-| `crates/oslo-ui/src/edit/layout.rs` | `place` — where the right prompt is actually drawn |
-| `crates/oslo-ui/src/edit/session/frame.rs` | `next_input`, the 15 ms slice while a refresh is outstanding |
+| `crates/oslo-ui/src/edit/layout.rs` | `place` — multi-row layout, right prompts, `OSC 133` marks |
+| `crates/oslo-ui/src/edit/session/ending.rs` | committed prompt collapse, bottom-pinned output jump, transcripts |
+| `crates/oslo-ui/src/edit/session/frame.rs` | `next_input`, `compute_pinned_top`, `handle_mouse` |

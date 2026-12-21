@@ -6,7 +6,7 @@ mod finder;
 mod keys;
 use finder::open_finder;
 use keys::{hook_key_name, key_name};
-use oslo_ui::edit::session::{Assist, Bound, KeyHook, Placed};
+use oslo_ui::edit::session::{Assist, Bound, ClickOutcome, KeyHook, Placed, PromptClickEvent};
 use oslo_ui::term::Key;
 use oslo_ui::{OsloHelper, abbr, dropdown, editor, settings};
 
@@ -448,6 +448,27 @@ impl Assist for ShellAssist<'_> {
             editor::KeyOutcome::Pass => None,
             editor::KeyOutcome::Swallow => Some(KeyHook::Swallow),
             editor::KeyOutcome::Line(answer) => Some(KeyHook::Line(placed(answer))),
+        }
+    }
+
+    fn prompt_click(
+        &mut self,
+        event: &PromptClickEvent,
+        line: &str,
+        cursor: usize,
+    ) -> ClickOutcome {
+        let arg = keys::prompt_click_table(event, line, byte_cursor(line, cursor));
+        let Some(answer) = crate::lua::engine::prompt_click_here(&event.region, arg) else {
+            return ClickOutcome::Unhandled;
+        };
+        match answer {
+            oslo_base::value::Value::Nil | oslo_base::value::Value::Bool(false) => {
+                ClickOutcome::Unhandled
+            }
+            oslo_base::value::Value::Bool(true) => ClickOutcome::Redraw,
+            other => editor::answer_from(&other)
+                .map(|ans| ClickOutcome::Line(placed(ans)))
+                .unwrap_or(ClickOutcome::Redraw),
         }
     }
 

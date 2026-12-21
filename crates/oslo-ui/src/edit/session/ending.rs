@@ -52,7 +52,13 @@ pub(super) fn ending(
     let cols = crate::dropdown::terminal_cols();
     // The same read the frame this replaces was laid out with, in the same frame — so the rows the
     // ending puts back are the rows the block actually opened with. See `screen::reopen`.
-    let lead = crate::transcript::lead();
+    let lead = if crate::prompt::parts::effective_position()
+        == crate::prompt::parts::PromptPosition::Top
+    {
+        crate::transcript::lead()
+    } else {
+        0
+    };
     let lines: Vec<&str> = line.split('\n').collect();
 
     // **The renderer draws the whole row when there is one** — rule, brackets, command and the
@@ -113,13 +119,14 @@ pub(super) fn ending(
 /// set, and a list that long at two call sites is a list that drifts apart.
 pub(super) struct Leaving<'a> {
     pub out: &'a mut dyn std::io::Write,
-    pub prompt: &'a str,
-    pub right: &'a str,
+    pub parts: &'a crate::prompt::parts::PromptParts,
     pub assist: &'a mut dyn super::Assist,
     pub at_row: usize,
     pub synchronized: bool,
     pub tracker: &'a mut super::Tracker,
     pub layers: &'a mut crate::prompt::layer::PromptLayerEmitter,
+    pub pinned_top: Option<usize>,
+    pub output_row: Option<usize>,
 }
 
 /// Draw the last frame and answer what the read resolved to.
@@ -148,6 +155,7 @@ pub(super) fn leave(
     }
     at.tracker.clear_semantic();
     let erase = matches!(step, Step::Accept { erase: true });
+    crate::prompt::parts::set_last_erased(erase);
     let reset_shape = crate::vi::back_to_insert(session.vi.is_some());
     // Read before the buffer is cleared. The line still runs when `erase` asked for it not to be
     // *shown*: drawing it would put `nav` on the prompt for as long as the browser is up, which is
@@ -157,9 +165,11 @@ pub(super) fn leave(
         session.buffer.set("", 0);
     }
 
-    let placed = super::draw(at.prompt, at.right, session, at.assist, false);
+    let (norm_parts, _) = at.parts.normalize_for_style();
+    let placed = super::frame::draw_parts(&norm_parts, session, at.assist, false);
+    crate::row::note_drawn_rows(placed.rows);
+    crate::prompt::parts::set_pinned_bounds(0, 0);
     let replacement = match step {
-        // Ctrl-D is leaving; a transcript row records a command that will never run.
         Step::Eof => None,
         _ => ending(
             erase,
@@ -169,25 +179,91 @@ pub(super) fn leave(
         ),
     };
 
-    // **The block is repainted only when something is about to replace it.**
-    //
-    // An accepted line is always repainted: `erase` has just emptied the buffer, and a ghost
-    // suggestion drawn past the cursor is not part of what was typed. A Ctrl-C with nothing to
-    // replace the block is the case that has to *not* repaint — the screen already shows exactly
-    // what the reader typed, and drawing it again put a second copy of the prompt underneath the
-    // first. On a two-row prompt that is unmistakable: every Ctrl-C left another one behind.
     let mut frame = at.layers.clear_all();
     frame.push_str(&reset_shape);
-    if replacement.is_some() || matches!(step, Step::Accept { .. }) {
-        frame.push_str(&screen::redraw(
-            at.at_row,
-            &placed.text,
-            super::into_at(&placed),
-        ));
+    let is_bottom = matches!(
+        crate::prompt::parts::effective_position(),
+        crate::prompt::parts::PromptPosition::Bottom
+    );
+    let gap = crate::prompt::parts::block_gap();
+    let jump_to_output = is_bottom
+        && !erase
+        && !(line.is_empty() && matches!(step, Step::Interrupted))
+        && at
+            .pinned_top
+            .zip(at.output_row)
+            .is_some_and(|(pin, out_r)| out_r < pin);
+
+    if erase && let Some(pin) = at.pinned_top {
+        frame.push_str(&format!("\x1b[{pin};1H\x1b[J"));
+        if is_bottom
+            && let Some(out_r) = at.output_row
+            && out_r < pin
+        {
+            frame.push_str(&format!("\x1b[{out_r};1H"));
+        }
+    } else if jump_to_output {
+        let pin = at.pinned_top.unwrap();
+        let out_r = at.output_row.unwrap();
+        let target_r = if gap > 0 && out_r > 1 {
+            out_r + gap
+        } else {
+            out_r
+        };
+        if target_r < pin {
+            frame.push_str(&format!("\x1b[{pin};1H\x1b[J\x1b[{target_r};1H"));
+        } else {
+            let term_rows = crate::dropdown::width::terminal_rows().max(1);
+            let extra = target_r - pin + 1;
+            frame.push_str(&format!(
+                "\x1b[{pin};1H\x1b[J\x1b[{term_rows};1H{}\x1b[{pin};1H",
+                "\r\n".repeat(extra)
+            ));
+        }
+        if let Some(rep) = replacement {
+            frame.push_str(&rep);
+        } else {
+            frame.push_str(&screen::redraw(0, &placed.text, super::into_at(&placed)));
+            frame.push_str(&screen::finish(placed.cursor_row, placed.rows));
+        }
+    } else {
+        if let Some(pin) = at.pinned_top {
+            if let Some(rep) = replacement {
+                frame.push_str(&format!("\x1b[{pin};1H\x1b[J"));
+                if gap > 0 && at.output_row.is_some_and(|r| r > 1) {
+                    frame.push_str(&"\r\n".repeat(gap));
+                }
+                frame.push_str(&rep);
+            } else {
+                if matches!(step, Step::Accept { .. }) || placed.footer_rows == 0 {
+                    frame.push_str(&format!("\x1b[{pin};1H\x1b[J"));
+                    if gap > 0 && at.output_row.is_some_and(|r| r > 1) {
+                        frame.push_str(&"\r\n".repeat(gap));
+                    }
+                    frame.push_str(&screen::redraw(0, &placed.text, super::into_at(&placed)));
+                }
+                frame.push_str(&screen::finish(placed.cursor_row, placed.rows));
+            }
+        } else {
+            if replacement.is_some()
+                || matches!(step, Step::Accept { .. })
+                || !at.parts.footer.is_empty()
+                || crate::prompt::parts::footer_mode()
+                    == crate::prompt::parts::PromptFooterMode::Auto
+                || crate::prompt::parts::divider_enabled()
+                || norm_parts.has_top()
+            {
+                frame.push_str(&screen::redraw(
+                    at.at_row,
+                    &placed.text,
+                    super::into_at(&placed),
+                ));
+            }
+            frame.push_str(
+                &replacement.unwrap_or_else(|| screen::finish(placed.cursor_row, placed.rows)),
+            );
+        }
     }
-    // Both halves go inside the one synchronized frame, so the terminal shows the finished block
-    // and its ending as one update rather than two.
-    frame.push_str(&replacement.unwrap_or_else(|| screen::finish(placed.cursor_row, placed.rows)));
     let _ = at
         .out
         .write_all(crate::paint::Frame::new(&frame, at.synchronized).as_bytes());

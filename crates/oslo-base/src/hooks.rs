@@ -106,6 +106,8 @@ pub mod at {
     pub const SSH_SECRETS: usize = 32;
     /// Fired after a mesh sync peer finishes (observer only).
     pub const ON_SYNC: usize = 33;
+    /// Fired when the user clicks a named prompt region; may return `true` or an editor answer.
+    pub const PROMPT_CLICK: usize = 34;
 }
 
 /// The four ways a hook is reached, supplied by whoever can actually run one.

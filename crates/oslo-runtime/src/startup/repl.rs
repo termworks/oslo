@@ -347,12 +347,15 @@ pub fn run_repl(login: bool, no_rc: bool, no_profile: bool) -> ! {
                     )
                     .unwrap_or_else(|| title_for_command(&text))
                 }));
-                // Everything after this belongs to the command, not to the prompt.
-                print!(
-                    "{}",
-                    oslo_ui::marks::output_start((!secret).then_some(text.as_str()))
-                );
-                let _ = std::io::Write::flush(&mut std::io::stdout());
+                let erased = oslo_ui::prompt::parts::take_last_erased();
+                if !erased {
+                    // Everything after this belongs to the command, not to the prompt.
+                    print!(
+                        "{}",
+                        oslo_ui::marks::output_start((!secret).then_some(text.as_str()))
+                    );
+                    let _ = std::io::Write::flush(&mut std::io::stdout());
+                }
                 let started = std::time::Instant::now();
 
                 // Held for exactly as long as the command runs. `set -x` is the one place a hidden
@@ -410,49 +413,29 @@ pub fn run_repl(login: bool, no_rc: bool, no_profile: bool) -> ! {
                     publish_history(&history);
                 }
 
-                // Fired before the status is acted on, so a `cd` hook sees the directory the
-                // command left behind even when that command was the last one of the session.
-                // A `direnv allow` or `deny` cannot reload itself: running `.env.lua` needs the
-                // Lua engine, which lives here and not in a builtin's arguments. So the builtin
-                // leaves a request and this carries it out — before the directory check below, so
-                // that allowing and then `cd`-ing does not do the work twice.
+                // Handle deferred direnv reload requests after command execution.
                 if arrival::reload_requested() {
                     let here = current_directory();
                     arrival::arrive(&env_struct, &lua, std::path::Path::new(&here));
                 }
 
-                // **Where a hook that could only watch becomes one that can act.** `post-change-dir`
-                // and the rest of the notifying hooks fire from places that hold the shell's state
-                // — `attempt_directory`, the job reaper, the timing report — so they are held until
-                // here, which is the first moment in a command's life when nothing is locked. The
-                // fire sites stay where they are accurate; only the handler moves.
-                //
-                // Beside `take_reload_request` above, and for the same reason it exists: a builtin
-                // leaves something behind and this carries it out.
                 timers::after_command();
-                // The command is over, so `set -x` belongs to whatever runs next.
                 drop(quiet);
 
-                // Where the command left the shell, for the tracker below.
-                //
-                // Nothing is reconciled here any more: the directory environment and the
-                // terminal's idea of where we are are both brought into line at the top of the
-                // loop, before the next prompt, along with every other way of moving. Doing it in
-                // two places meant they disagreed the moment one learned about a route the other
-                // did not, which is exactly how this broke.
-                //
-                // The `post-change-dir` hook is separate and stays where it is: it fires from
-                // `attempt_directory`, which every `cd`, `pushd`, `popd` and jump passes through,
-                // so it catches a move made inside a function or a subshell too.
                 let after = current_directory();
                 let elapsed = started.elapsed();
                 note_command_duration(elapsed);
+                oslo_ui::prompt::invalidate();
                 let terminal_status = match &res {
                     Ok(status) | Err(ShellError::Exit(status)) => *status,
                     Err(error) => error.failure_status(),
                 };
                 // Close command output before post-command reports and notifications.
-                print!("{}", interaction.finish(terminal_status));
+                if erased {
+                    print!("{}", interaction.abort());
+                } else {
+                    print!("{}", interaction.finish(terminal_status));
+                }
                 let _ = std::io::Write::flush(&mut std::io::stdout());
                 let end_status = res.as_ref().copied().unwrap_or(1);
                 let (elevated, danger) = oslo_ui::edit::semantic::classify_accepted(&text);

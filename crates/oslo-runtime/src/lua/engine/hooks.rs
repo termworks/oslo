@@ -158,6 +158,34 @@ pub fn answer_hook_with(index: usize, args: Vec<Value>) -> Option<Value> {
     None
 }
 
+/// Dispatch a prompt region click to `oslo.prompt.on_click[region]` then `on-prompt-click`.
+pub fn prompt_click_here(region: &str, event_table: Value) -> Option<Value> {
+    if let Some((interp, registry)) = ACTIVE.with(|slot| slot.borrow().clone()) {
+        let handler = registry.borrow().get("prompt.on_click").and_then(|v| {
+            let Value::Table(t) = v else {
+                return None;
+            };
+            let f = t.borrow().get_str(region);
+            (!matches!(f, Value::Nil)).then_some(f)
+        });
+        if let Some(handler) = handler {
+            match interp.call_function(&handler, vec![event_table.clone()]) {
+                Ok(values) => match values.first() {
+                    None | Some(Value::Nil) => {}
+                    Some(answer) => return Some(answer.clone()),
+                },
+                Err(e) => {
+                    oslo_base::messages::error(
+                        format!("prompt.on_click['{region}']"),
+                        e.to_string(),
+                    );
+                }
+            }
+        }
+    }
+    answer_hook_with(oslo_base::hooks::at::PROMPT_CLICK, vec![event_table])
+}
+
 pub(super) fn ask_hook_on(
     interp: &Engine,
     registry: &Registry,

@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Renders the prompt as it stands now: the left and the right. `None` when it cannot be built —
 /// no interpreter on this thread, or the shell state held by something else.
-type Render = fn() -> Option<(String, String)>;
+type Render = fn() -> Option<crate::prompt::parts::PromptParts>;
 
 thread_local! {
     static RENDER: std::cell::Cell<Option<Render>> = const { std::cell::Cell::new(None) };
@@ -83,17 +83,21 @@ pub fn pump(cols: usize) -> bool {
     if !serviced && !ticked {
         return false;
     }
-    let Some((left, right)) = render() else {
+    let Some(parts) = render() else {
         return false;
     };
     let marks = crate::marks::block_marks();
     let placed = crate::edit::layout::place(&crate::edit::layout::Row {
-        prompt: &left,
+        divider: "",
+        top_left: &parts.top_left,
+        top_right: &parts.top_right,
+        prompt: &parts.left,
         text: "",
         plain: "",
         cursor: 0,
         hint: "",
-        right: &right,
+        right: &parts.right,
+        footer: "",
         cols,
         lead: crate::transcript::lead(),
         prompt_mark: &marks.prompt,

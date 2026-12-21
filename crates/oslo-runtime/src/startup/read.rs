@@ -211,15 +211,24 @@ pub(super) fn read_command(
                 let nesting = oslo_ui::prompt::block_depth(&buffer);
                 let language = *current;
                 let reading_now = reading;
-                move || -> (String, String) {
+                move || -> oslo_ui::prompt::parts::PromptParts {
+                    let facts = prompt::segment_context(last_status, reading_now, None);
+                    let top_left = if at_start {
+                        lua.render_with("prompt.top_left", &facts)
+                            .unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
+                    let top_right = if at_start {
+                        lua.render_with("prompt.top_right", &facts)
+                            .unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
                     let _timed = crate::startup::timing::open("prompt-left");
                     let left = if at_start {
                         prompt::primary_prompt(env_struct, lua, last_status, language)
                     } else {
-                        // The same three, in the same order, as the measuring copy above: a
-                        // `prompt.continuation` written in Lua, then `$PS2`, then oslo's own
-                        // marker. They have to agree — this closure draws the row and the other
-                        // one is what the width was measured from.
                         lua.render_with("prompt.continuation", &{
                             let mut ctx = prompt::segment_context(last_status, language, None);
                             ctx.continuation = true;
@@ -236,7 +245,6 @@ pub(super) fn read_command(
                     };
                     drop(_timed);
                     let _timed = crate::startup::timing::open("prompt-right");
-                    let facts = prompt::segment_context(last_status, reading_now, None);
                     let right = lua
                         .render_with("prompt.right", &facts)
                         .or_else(|| {
@@ -245,12 +253,29 @@ pub(super) fn read_command(
                             )
                         })
                         .unwrap_or_else(|| {
-                            oslo_ui::prompt::render_default_right_prompt(
-                                last_status,
-                                super::repl::last_command_duration(),
-                            )
+                            if !top_left.is_empty() || !top_right.is_empty() {
+                                String::new()
+                            } else {
+                                oslo_ui::prompt::render_default_right_prompt(
+                                    last_status,
+                                    super::repl::last_command_duration(),
+                                )
+                            }
                         });
-                    (left, right)
+                    let footer = if oslo_ui::prompt::parts::footer_mode()
+                        == oslo_ui::prompt::parts::PromptFooterMode::Custom
+                    {
+                        lua.render_with("prompt.footer", &facts).unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
+                    oslo_ui::prompt::parts::PromptParts {
+                        top_left,
+                        top_right,
+                        left,
+                        right,
+                        footer,
+                    }
                 }
             };
             // What a command kept detached rebuilds the prompt from — see

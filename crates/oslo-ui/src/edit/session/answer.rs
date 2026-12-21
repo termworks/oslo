@@ -17,9 +17,6 @@ pub enum KeyHook {
 }
 
 /// A line a handler asked for, with its cursor already in characters.
-///
-/// Named rather than a tuple because it is what both routes into the editor answer with — a key
-/// the config bound and the `key` hook — and a fourth `bool` in a row is a thing to get wrong.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Placed {
     pub text: String,
@@ -28,4 +25,31 @@ pub struct Placed {
     pub submit: bool,
     /// Run it without ever showing it. See [`crate::editor::Answer::erase`].
     pub erase: bool,
+}
+
+/// Click on a named prompt region, passed to Lua click handlers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PromptClickEvent {
+    pub region: String,
+    pub value: String,
+    pub slot: String,
+    pub button: &'static str,
+    pub row: usize,
+    pub col: usize,
+    pub region_col: usize,
+    pub region_width: usize,
+    pub shift: bool,
+    pub alt: bool,
+    pub ctrl: bool,
+}
+
+/// What a prompt-click handler asked the editor to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClickOutcome {
+    /// Handler declined; fall through to ordinary cursor positioning.
+    Unhandled,
+    /// Handler ran an action (e.g. switched git branch) and wants the prompt refreshed.
+    Redraw,
+    /// Handler returned a line to place or submit.
+    Line(Placed),
 }

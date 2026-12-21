@@ -260,6 +260,47 @@ impl Buffer {
         self.cursor = self.chars.len();
     }
 
+    /// Move to the previous logical line in a multiline buffer, preserving column offset.
+    pub fn move_up(&mut self) -> bool {
+        let Some(cur_start) = self.chars[..self.cursor]
+            .iter()
+            .rposition(|&c| c == '\n')
+            .map(|i| i + 1)
+        else {
+            return false;
+        };
+        let col = self.cursor - cur_start;
+        let prev_end = cur_start - 1;
+        let prev_start = self.chars[..prev_end]
+            .iter()
+            .rposition(|&c| c == '\n')
+            .map(|i| i + 1)
+            .unwrap_or(0);
+        let prev_len = prev_end - prev_start;
+        self.cursor = display::clamp_char_boundary(&self.text(), prev_start + col.min(prev_len));
+        true
+    }
+
+    /// Move to the next logical line in a multiline buffer, preserving column offset.
+    pub fn move_down(&mut self) -> bool {
+        let Some(rel_end) = self.chars[self.cursor..].iter().position(|&c| c == '\n') else {
+            return false;
+        };
+        let cur_start = self.chars[..self.cursor]
+            .iter()
+            .rposition(|&c| c == '\n')
+            .map(|i| i + 1)
+            .unwrap_or(0);
+        let col = self.cursor - cur_start;
+        let next_start = self.cursor + rel_end + 1;
+        let next_len = self.chars[next_start..]
+            .iter()
+            .position(|&c| c == '\n')
+            .unwrap_or(self.chars.len() - next_start);
+        self.cursor = display::clamp_char_boundary(&self.text(), next_start + col.min(next_len));
+        true
+    }
+
     /// Where `M-b` lands: back over any run of non-word characters, then over the word itself.
     fn word_start(&self) -> usize {
         let mut at = self.cursor;

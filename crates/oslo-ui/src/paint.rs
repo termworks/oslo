@@ -33,6 +33,8 @@ pub struct Panel {
     /// The column the cursor sat in when the panel opened, so coming back is a move rather than a
     /// restore.
     column: usize,
+    /// Optional `(col, width, bottom_row)` for attached popovers that draw without wiping the row.
+    attached: Option<(usize, usize, usize)>,
 }
 
 /// Begin an atomic update, so the terminal cannot show a half-drawn frame.
@@ -75,6 +77,7 @@ impl Panel {
         Panel {
             reserved: 0,
             column,
+            attached: None,
         }
     }
 
@@ -83,16 +86,79 @@ impl Panel {
         self.reserved
     }
 
+    /// Draw `frame`, optionally anchored directly at `(col, width)` touching the prompt row.
+    pub fn draw_anchored(
+        &mut self,
+        frame: &str,
+        rows: usize,
+        anchor: Option<(usize, usize)>,
+    ) -> String {
+        let (pinned_top, _) = crate::prompt::parts::pinned_bounds();
+        if let Some((col, box_w)) = anchor
+            && pinned_top > 2
+        {
+            let bottom_row = if crate::prompt::parts::frame_margins() {
+                pinned_top.saturating_sub(2).max(1)
+            } else if crate::prompt::parts::divider_enabled() {
+                pinned_top
+            } else {
+                pinned_top.saturating_sub(1)
+            };
+            let capped = rows.min(bottom_row).max(1);
+            let max_r = self.reserved.max(capped);
+            self.reserved = max_r;
+            let prev_w = self.attached.map(|(_, w, _)| w).unwrap_or(box_w);
+            let erase_w = prev_w.max(box_w);
+            self.attached = Some((col, erase_w, bottom_row));
+            let erase_top = bottom_row.saturating_sub(max_r.saturating_sub(1)).max(1);
+            let draw_top = bottom_row.saturating_sub(capped.saturating_sub(1)).max(1);
+            let col1 = col + 1;
+            let mut out = String::new();
+            let spaces = " ".repeat(erase_w);
+            for r in erase_top..draw_top {
+                out.push_str(&format!("\x1b[{r};{col1}H\x1b[0m{spaces}"));
+            }
+            let body = frame.strip_prefix("\r\n").unwrap_or(frame);
+            for (idx, line) in body.split("\r\n").enumerate() {
+                let r = draw_top + idx;
+                if r > bottom_row {
+                    break;
+                }
+                out.push_str(&format!("\x1b[{r};{col1}H{line}\x1b[0m"));
+            }
+            return out;
+        }
+        self.draw(frame, rows)
+    }
+
     /// The escapes that draw `rows` rows of `frame` and leave the cursor where it started.
     ///
     /// `frame` must begin each row with `\r\n`, so that after drawing, the cursor is `rows` below
     /// the start and in column 1 — which is what makes the walk back up exact.
     pub fn draw(&mut self, frame: &str, rows: usize) -> String {
+        let (pinned_top, _) = crate::prompt::parts::pinned_bounds();
+        if pinned_top > 2 {
+            let capped = rows.min(pinned_top.saturating_sub(1)).max(1);
+            let max_r = self.reserved.max(capped);
+            self.reserved = max_r;
+            let erase_top = pinned_top.saturating_sub(max_r).max(1);
+            let draw_top = pinned_top.saturating_sub(capped).max(1);
+            let mut out = String::new();
+            for r in erase_top..draw_top {
+                out.push_str(&format!("\x1b[{r};1H\x1b[2K"));
+            }
+            let body = frame.strip_prefix("\r\n").unwrap_or(frame);
+            for (idx, line) in body.split("\r\n").enumerate() {
+                let r = draw_top + idx;
+                if r >= pinned_top {
+                    break;
+                }
+                out.push_str(&format!("\x1b[{r};1H\x1b[2K{line}"));
+            }
+            return out;
+        }
         let mut out = self.reserve(rows);
         out.push_str(frame);
-        // Everything below the last drawn row belongs to this panel — the rows were reserved above
-        // and are cleared together — so erasing to the end of the screen is safe, and it is what
-        // stops a shorter frame from leaving the tail of a taller one on screen.
         out.push_str("\x1b[J");
         if rows > 0 {
             out.push_str(&format!("\x1b[{rows}A"));
@@ -122,7 +188,27 @@ impl Panel {
         if self.reserved == 0 {
             return String::new();
         }
+        let reserved = self.reserved;
         self.reserved = 0;
+        if let Some((col, box_w, bottom_row)) = self.attached.take() {
+            let top = bottom_row.saturating_sub(reserved.saturating_sub(1)).max(1);
+            let col1 = col + 1;
+            let spaces = " ".repeat(box_w);
+            let mut out = String::new();
+            for r in top..=bottom_row {
+                out.push_str(&format!("\x1b[{r};{col1}H\x1b[0m{spaces}"));
+            }
+            return out;
+        }
+        let (pinned_top, _) = crate::prompt::parts::pinned_bounds();
+        if pinned_top > 2 {
+            let top = pinned_top.saturating_sub(reserved).max(1);
+            let mut out = String::new();
+            for r in top..pinned_top {
+                out.push_str(&format!("\x1b[{r};1H\x1b[2K"));
+            }
+            return out;
+        }
         let mut out = String::from("\x1b[B\r\x1b[J\x1b[A\r");
         if self.column > 0 {
             out.push_str(&format!("\x1b[{}C", self.column));

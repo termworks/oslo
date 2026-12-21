@@ -41,7 +41,7 @@ const QUERY: &[u8] = b"\x1b[6n";
 
 /// The reply comes from the terminal itself, so a terminal that answers answers immediately. This
 /// is the budget for finding out that one does not.
-const TIMEOUT_MS: u64 = 60;
+const TIMEOUT_MS: u64 = 150;
 
 /// What is known about this terminal: `0` not asked, `1` does not answer, `2` answers.
 static ANSWERS: AtomicU8 = AtomicU8::new(0);
@@ -50,30 +50,35 @@ const UNKNOWN: u8 = 0;
 const SILENT: u8 = 1;
 const REPLIES: u8 = 2;
 
-/// Put the cursor on a fresh row if something left it partway along one.
-///
-/// Answers the input bytes that arrived while waiting, which belong to the caller's key reader —
-/// dropping them would swallow whatever was typed during the query.
-pub fn ensure(fd: i32) -> Vec<u8> {
-    if ANSWERS.load(Ordering::Relaxed) == SILENT {
-        return Vec::new();
+/// Put the cursor on a fresh row and return its 1-based `(row, col)` plus any pending input.
+pub fn ensure_and_position(fd: i32) -> (Option<(usize, usize)>, Vec<u8>) {
+    let known = ANSWERS.load(Ordering::Relaxed);
+    if known == SILENT {
+        return (None, Vec::new());
     }
     let (reply, pending) = super::query::query_sequence(fd, QUERY, TIMEOUT_MS, classify);
-    let column = reply.as_deref().and_then(parse_column);
-    let Some(column) = column else {
-        // Silence is an answer about the terminal, and it is the same answer every time.
-        ANSWERS.store(SILENT, Ordering::Relaxed);
-        return pending;
+    let pos = reply.as_deref().and_then(parse_position);
+    let Some((row, column)) = pos else {
+        if known == UNKNOWN {
+            ANSWERS.store(SILENT, Ordering::Relaxed);
+        }
+        return (None, pending);
     };
     ANSWERS.store(REPLIES, Ordering::Relaxed);
-    // The reply is 1-based: column 1 is the left margin, and a prompt drawn there covers nothing.
     if column > 1 {
         use std::io::Write;
         let mut out = std::io::stderr();
         let _ = out.write_all(b"\r\n");
         let _ = out.flush();
+        let rows = crate::dropdown::width::terminal_rows().max(1);
+        return (Some(((row + 1).min(rows), 1)), pending);
     }
-    pending
+    (Some((row, column)), pending)
+}
+
+/// Put the cursor on a fresh row if something left it partway along one.
+pub fn ensure(fd: i32) -> Vec<u8> {
+    ensure_and_position(fd).1
 }
 
 /// Whether the bytes so far are, or could still become, a cursor report.
@@ -95,20 +100,22 @@ fn classify(bytes: &[u8]) -> super::query::ReplyMatch {
     }
 }
 
-/// The column out of `ESC [ row ; col R`, as the terminal counts it — from 1.
-fn parse_column(bytes: &[u8]) -> Option<usize> {
+/// Parse 1-based `(row, col)` out of `ESC [ row ; col R`.
+fn parse_position(bytes: &[u8]) -> Option<(usize, usize)> {
     let body = std::str::from_utf8(bytes)
         .ok()?
         .strip_prefix("\x1b[")?
         .strip_suffix('R')?;
     let (row, column) = body.split_once(';')?;
-    // **The row is checked even though it is thrown away.** Without it `ESC[?1;1R` parses — the
-    // `?` rides along in the row field and the column still reads as 1 — so a stray reply to the
-    // *private* query, which is a question this never asked, would be believed as an answer.
     if row.is_empty() || !row.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
-    column.parse::<usize>().ok()
+    Some((row.parse::<usize>().ok()?, column.parse::<usize>().ok()?))
+}
+
+/// The column out of `ESC [ row ; col R`, as the terminal counts it — from 1.
+fn parse_column(bytes: &[u8]) -> Option<usize> {
+    parse_position(bytes).map(|(_, col)| col)
 }
 
 /// Forget what was learned about this terminal. For tests, and for a session that has been handed

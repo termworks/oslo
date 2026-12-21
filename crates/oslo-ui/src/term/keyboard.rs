@@ -54,6 +54,9 @@ pub fn decode(sequence: &[u8]) -> Key {
         if code == 9 && shift {
             return Key::BackTab;
         }
+        if code == 13 && shift && !ctrl && !alt {
+            return Key::Newline;
+        }
         // Alt+Enter is the same act, and spells itself the same, for a terminal that cannot
         // report Ctrl+Enter.
         if alt && code == 13 {

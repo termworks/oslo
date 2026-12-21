@@ -21,8 +21,17 @@ use oslo_ui::theme::{self, Color, Style};
 use std::rc::Rc;
 
 /// Registry keys the prompt lives under.
+pub(crate) const TOP_LEFT: &str = "prompt.top_left";
+pub(crate) const TOP_RIGHT: &str = "prompt.top_right";
 pub(crate) const LEFT: &str = "prompt.left";
 pub(crate) const RIGHT: &str = "prompt.right";
+pub(crate) const FOOTER: &str = "prompt.footer";
+pub(crate) const STYLE: &str = "prompt.style";
+pub(crate) const POSITION: &str = "prompt.position";
+pub(crate) const CLICKS: &str = "prompt.clicks";
+pub(crate) const ON_CLICK: &str = "prompt.on_click";
+pub(crate) const GAP: &str = "prompt.gap";
+pub(crate) const DIVIDER: &str = "prompt.divider";
 pub(crate) const CONTINUATION: &str = "prompt.continuation";
 /// What the prompt is redrawn as once its line has been accepted.
 ///
@@ -65,6 +74,60 @@ pub fn install(oslo: &mut Table, _ui: &mut Table, registry: &Registry) {
 /// for a key the table does not already have — so pre-filling `left` with a setter function, which
 /// was the first shape this took, meant `oslo.prompt.left = f` quietly replaced that field and
 /// never reached the registry at all. The prompt simply never changed, and nothing said why.
+fn build_on_click_table(registry: &Registry) -> Value {
+    let table = Rc::new(std::cell::RefCell::new(Table::new()));
+    let mut meta = Table::new();
+
+    let for_read = Rc::clone(registry);
+    meta.set(
+        Value::str("__index"),
+        super::util::native("oslo.prompt.on_click.__index", move |_, args| {
+            let Some(Value::Str(region)) = args.get(1) else {
+                return ok(Value::Nil);
+            };
+            let val = for_read
+                .borrow()
+                .get(ON_CLICK)
+                .and_then(|v| match v {
+                    Value::Table(t) => Some(t.borrow().get_str(region)),
+                    _ => None,
+                })
+                .unwrap_or(Value::Nil);
+            ok(val)
+        }),
+    );
+
+    let for_write = Rc::clone(registry);
+    meta.set(
+        Value::str("__newindex"),
+        super::util::native("oslo.prompt.on_click.__newindex", move |_, args| {
+            let Some(Value::Str(region)) = args.get(1) else {
+                return Err(LuaError::new(
+                    "oslo.prompt.on_click: the region key must be a string",
+                ));
+            };
+            let val = args.get(2).cloned().unwrap_or(Value::Nil);
+            let mut reg = for_write.borrow_mut();
+            let entry = reg
+                .entry(ON_CLICK.to_string())
+                .or_insert_with(|| Value::Table(Rc::new(std::cell::RefCell::new(Table::new()))));
+            if let Value::Table(t) = entry {
+                t.borrow_mut().set_str(region, val);
+                let any = t
+                    .borrow()
+                    .pairs()
+                    .into_iter()
+                    .any(|(_, v)| !matches!(v, Value::Nil));
+                oslo_ui::prompt::parts::set_has_click_handlers(any);
+            }
+            ok(Value::Bool(true))
+        }),
+    );
+
+    table.borrow_mut().metatable = Some(Rc::new(std::cell::RefCell::new(meta)));
+    Value::Table(table)
+}
+
 fn build(registry: &Registry) -> Value {
     let table = Rc::new(std::cell::RefCell::new(Table::new()));
     let mut meta = Table::new();
@@ -77,6 +140,7 @@ fn build(registry: &Registry) -> Value {
                 return ok(Value::Nil);
             };
             match key_for(field) {
+                Some(ON_CLICK) => ok(build_on_click_table(&for_read)),
                 Some(key) => ok(for_read.borrow().get(key).cloned().unwrap_or(Value::Nil)),
                 None => ok(Value::Nil),
             }
@@ -92,7 +156,8 @@ fn build(registry: &Registry) -> Value {
             };
             let Some(key) = key_for(field) else {
                 return Err(LuaError::new(format!(
-                    "oslo.prompt.{field} is not a prompt; the prompts are left, right, \
+                    "oslo.prompt.{field} is not a prompt; the prompts are style, top_left, \
+                     top_right, left, right, footer, position, clicks, on_click, gap, divider, \
                      continuation, transient, title and layer"
                 )));
             };
@@ -100,18 +165,58 @@ fn build(registry: &Registry) -> Value {
                 Some(value) if !matches!(value, Value::Nil) => {
                     if key == LAYER {
                         apply_layer_config(value);
+                    } else if key == STYLE {
+                        apply_style_config(value);
+                    } else if key == POSITION {
+                        apply_position_config(value);
+                    } else if key == CLICKS {
+                        apply_clicks_config(value);
+                    } else if key == FOOTER {
+                        apply_footer_config(value);
+                    } else if key == GAP {
+                        apply_gap_config(value);
+                    } else if key == DIVIDER {
+                        apply_divider_config(value);
+                    } else if key == ON_CLICK {
+                        let any = matches!(value, Value::Table(t) if t
+                            .borrow()
+                            .pairs()
+                            .into_iter()
+                            .any(|(_, v)| !matches!(v, Value::Nil)));
+                        oslo_ui::prompt::parts::set_has_click_handlers(any);
                     }
                     for_write
                         .borrow_mut()
                         .insert(key.to_string(), value.clone());
                 }
-                // Assigning nil removes it, and the shell goes back to its own prompt.
                 _ => {
                     if key == LAYER {
                         oslo_ui::prompt::layer::set_config(
                             oslo_ui::prompt::layer::PromptLayerMode::Auto,
                             None,
                         );
+                    } else if key == STYLE {
+                        oslo_ui::prompt::parts::set_style(
+                            oslo_ui::prompt::parts::PromptStyle::Classic,
+                        );
+                    } else if key == POSITION {
+                        oslo_ui::prompt::parts::set_position(
+                            oslo_ui::prompt::parts::PromptPosition::Top,
+                        );
+                    } else if key == CLICKS {
+                        oslo_ui::prompt::parts::set_click_mode(
+                            oslo_ui::prompt::parts::PromptClickMode::Auto,
+                        );
+                    } else if key == FOOTER {
+                        oslo_ui::prompt::parts::set_footer_mode(
+                            oslo_ui::prompt::parts::PromptFooterMode::Off,
+                        );
+                    } else if key == GAP {
+                        oslo_ui::prompt::parts::set_block_gap(0);
+                    } else if key == DIVIDER {
+                        oslo_ui::prompt::parts::set_divider(false);
+                    } else if key == ON_CLICK {
+                        oslo_ui::prompt::parts::set_has_click_handlers(false);
                     }
                     for_write.borrow_mut().remove(key);
                 }
@@ -127,14 +232,93 @@ fn build(registry: &Registry) -> Value {
 /// The registry key a `oslo.prompt` field maps to.
 fn key_for(field: &str) -> Option<&'static str> {
     match field {
+        "top_left" => Some(TOP_LEFT),
+        "top_right" => Some(TOP_RIGHT),
         "left" => Some(LEFT),
         "right" => Some(RIGHT),
+        "footer" => Some(FOOTER),
+        "style" => Some(STYLE),
+        "position" => Some(POSITION),
+        "clicks" => Some(CLICKS),
+        "on_click" => Some(ON_CLICK),
+        "gap" => Some(GAP),
+        "divider" => Some(DIVIDER),
         "continuation" => Some(CONTINUATION),
         "transient" => Some(TRANSIENT),
         "title" => Some(TITLE),
         "layer" => Some(LAYER),
         _ => None,
     }
+}
+
+fn apply_style_config(value: &Value) {
+    use oslo_ui::prompt::parts::{PromptStyle, set_style};
+    let s = match value {
+        Value::Str(s) if s.as_ref() == "modern" => PromptStyle::Modern,
+        _ => PromptStyle::Classic,
+    };
+    set_style(s);
+}
+
+fn apply_position_config(value: &Value) {
+    use oslo_ui::prompt::parts::{PromptPosition, set_position};
+    let pos = match value {
+        Value::Str(s) if s.as_ref() == "bottom" => PromptPosition::Bottom,
+        Value::Str(s) if s.as_ref() == "bottom-chat" || s.as_ref() == "bottom_chat" => {
+            PromptPosition::BottomChat
+        }
+        _ => PromptPosition::Top,
+    };
+    set_position(pos);
+}
+
+fn apply_clicks_config(value: &Value) {
+    use oslo_ui::prompt::parts::{PromptClickMode, set_click_mode};
+    let mode = match value {
+        Value::Bool(false) => PromptClickMode::Off,
+        Value::Bool(true) => PromptClickMode::Semantic,
+        Value::Str(s) => match s.as_ref() {
+            "off" | "none" => PromptClickMode::Off,
+            "semantic" => PromptClickMode::Semantic,
+            "legacy" => PromptClickMode::Legacy,
+            _ => PromptClickMode::Auto,
+        },
+        _ => PromptClickMode::Auto,
+    };
+    set_click_mode(mode);
+}
+
+fn apply_footer_config(value: &Value) {
+    use oslo_ui::prompt::parts::{PromptFooterMode, set_footer_mode};
+    let mode = match value {
+        Value::Bool(false) => PromptFooterMode::Off,
+        Value::Bool(true) => PromptFooterMode::Auto,
+        Value::Str(s) if s.as_ref() == "auto" => PromptFooterMode::Auto,
+        Value::Str(s) if s.as_ref() == "off" || s.is_empty() => PromptFooterMode::Off,
+        _ => PromptFooterMode::Custom,
+    };
+    set_footer_mode(mode);
+}
+
+fn apply_gap_config(value: &Value) {
+    use oslo_ui::prompt::parts::set_block_gap;
+    let rows = match value {
+        Value::Bool(true) => 1,
+        Value::Bool(false) => 0,
+        Value::Number(n) => n.as_int().unwrap_or(0).clamp(0, 2) as u8,
+        _ => 0,
+    };
+    set_block_gap(rows);
+}
+
+fn apply_divider_config(value: &Value) {
+    use oslo_ui::prompt::parts::set_divider;
+    let enabled = match value {
+        Value::Bool(b) => *b,
+        Value::Str(s) => !s.is_empty() && s.as_ref() != "off" && s.as_ref() != "false",
+        _ => false,
+    };
+    set_divider(enabled);
 }
 
 fn apply_layer_config(value: &Value) {

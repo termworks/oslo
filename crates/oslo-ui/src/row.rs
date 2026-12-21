@@ -10,6 +10,8 @@ struct Row {
     language: String,
     /// Cells the prompt itself occupies, so the finder can rewind over the row it drew on.
     prompt_width: usize,
+    /// Exact rendered block rows when known from the editor's final layout.
+    drawn_rows: Option<usize>,
 }
 
 /// Record the row the prompt was drawn on.
@@ -18,7 +20,17 @@ pub fn note_row(language: &str, prompt_width: usize) {
         *slot = Some(Row {
             language: language.to_string(),
             prompt_width,
+            drawn_rows: None,
         });
+    }
+}
+
+/// Record exact rendered block rows for multi-row rewind.
+pub fn note_drawn_rows(rows: usize) {
+    if let Ok(mut slot) = ROW.lock()
+        && let Some(row) = slot.as_mut()
+    {
+        row.drawn_rows = Some(rows.max(1));
     }
 }
 
@@ -41,11 +53,14 @@ pub fn language() -> Option<String> {
 
 /// Return to the first row of a finished editor block and clear it.
 pub fn rewind_after_readline(line: &str) -> String {
-    let prompt_width = ROW
+    let (prompt_width, drawn_rows) = ROW
         .lock()
         .ok()
-        .and_then(|row| row.as_ref().map(|row| row.prompt_width))
-        .unwrap_or(0);
+        .and_then(|row| row.as_ref().map(|row| (row.prompt_width, row.drawn_rows)))
+        .unwrap_or((0, None));
+    if let Some(rows) = drawn_rows {
+        return format!("\x1b[{rows}A\r\x1b[J");
+    }
     rewind_rows(
         prompt_width,
         super::prompt::printed_width(line),

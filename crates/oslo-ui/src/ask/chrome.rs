@@ -101,6 +101,12 @@ pub struct Chrome {
     pub fullscreen: bool,
     pub align_x: Place,
     pub align_y: Place,
+    /// Optional 0-based left column to anchor the widget flush with a prompt region.
+    pub anchor_x: Option<usize>,
+    /// Connect the widget edge flush to the prompt row without wiping surrounding columns.
+    pub attach: bool,
+    /// Optional solid background fill applied across padding, borders, and row fill.
+    pub bg: Option<crate::theme::Color>,
 }
 
 impl Default for Chrome {
@@ -121,6 +127,9 @@ impl Default for Chrome {
             fullscreen: false,
             align_x: Place::Start,
             align_y: Place::Start,
+            anchor_x: None,
+            attach: false,
+            bg: None,
         }
     }
 }
@@ -131,21 +140,25 @@ impl Chrome {
     /// The common case is "no", and it is worth answering cheaply: a widget with default chrome
     /// must cost exactly what it cost before this module existed.
     pub fn is_plain(&self) -> bool {
-        !self.fullscreen && self.border == Border::None && self.align_x == Place::Start
+        !self.fullscreen
+            && self.border == Border::None
+            && self.align_x == Place::Start
+            && self.anchor_x.is_none()
+            && !self.attach
+            && self.bg.is_none()
     }
 
-    /// Cells of padding inside the border, each side. Only with a border — without one it would be
-    /// an indent, which `align_x` already is.
+    /// Cells of padding inside the border, each side. Also applied when a solid `bg` is set.
     fn pad_x(&self) -> usize {
         match self.border {
-            Border::None => 0,
+            Border::None if self.bg.is_none() => 0,
             _ => self.padding_x,
         }
     }
 
     fn pad_y(&self) -> usize {
         match self.border {
-            Border::None => 0,
+            Border::None if self.bg.is_none() => 0,
             _ => self.padding_y,
         }
     }
@@ -195,10 +208,12 @@ impl Chrome {
     /// right width: the rule has to span the finished box, which is not known until the legend's
     /// own width has been counted. A widget appending its own footer could only measure the content
     /// above it, so inside a border the rule came out a fifth of the width and read as damage.
-    pub fn wrap(&self, frame: &str, keys: &[(&str, &str)]) -> String {
-        // A frame begins with `\r\n` — a widget draws on the row *below* the prompt — so the first
-        // split is the caller's own row rather than content. Treating it as a row is what put a
-        // blank line inside the top of every box.
+    /// Wrap `frame` and report `(wrapped, anchor_col, box_width)` when anchored/attached.
+    pub fn wrap_placed(
+        &self,
+        frame: &str,
+        keys: &[(&str, &str)],
+    ) -> (String, Option<(usize, usize)>) {
         let lead = frame.starts_with("\r\n");
         let mut rows = rows_of(frame);
         if lead && rows.first().is_some_and(|first| first.is_empty()) {
@@ -208,14 +223,11 @@ impl Chrome {
         let legend = self.legend && !keys.is_empty();
         if legend {
             rows.extend(std::iter::repeat_n(String::new(), self.legend_gap));
-            // A placeholder: the rule cannot be sized until the legend under it has been measured.
             rows.push(String::new());
             rows.push(legend_text(keys));
         }
 
         let inside = self.inside_width(&rows);
-        // Where the rule ends up once `padded` has put `padding_y` blank rows above it — `boxed`
-        // draws that one row wall to wall rather than inside the walls.
         let mut rule_at = None;
         if legend {
             let at = rows.len() - 2;
@@ -228,6 +240,19 @@ impl Chrome {
             Border::None => rows,
             border => self.boxed(&rows, border, inside + self.pad_x() * 2, rule_at),
         };
+        let widest = rows.iter().map(|r| printed(r)).max().unwrap_or(0);
+        if let Some(x) = self.anchor_x
+            && self.attach
+            && crate::prompt::parts::pinned_bounds().0 > 2
+        {
+            let col = x.min(width::terminal_cols().saturating_sub(widest));
+            let body = rows.join("\r\n");
+            let text = match lead {
+                true => format!("\r\n{body}"),
+                false => body,
+            };
+            return (text, Some((col, widest)));
+        }
         let rows = self.indent(rows);
 
         let body = rows
@@ -235,10 +260,15 @@ impl Chrome {
             .map(|row| format!("\r\x1b[K{row}"))
             .collect::<Vec<_>>()
             .join("\r\n");
-        match lead {
+        let text = match lead {
             true => format!("\r\n{body}"),
             false => body,
-        }
+        };
+        (text, None)
+    }
+
+    pub fn wrap(&self, frame: &str, keys: &[(&str, &str)]) -> String {
+        self.wrap_placed(frame, keys).0
     }
 
     /// The width the content is laid out to, before padding and border.
@@ -280,15 +310,23 @@ impl Chrome {
     /// Done here rather than inside `boxed` so that an *unbordered* frame is squared off too — a
     /// block that is not rectangular shears the moment `align_x` moves it.
     fn padded(&self, rows: Vec<String>, inside: usize) -> Vec<String> {
-        let side = " ".repeat(self.pad_x());
-        let blank = format!("{side}{}{side}", " ".repeat(inside));
+        let depth = theme::depth();
+        let paint_bg = |s: &str| match self.bg {
+            Some(c) if !s.is_empty() => Style {
+                bg: Some(c),
+                ..Style::default()
+            }
+            .paint(s, depth),
+            _ => s.to_string(),
+        };
+        let side = paint_bg(&" ".repeat(self.pad_x()));
+        let blank = paint_bg(&" ".repeat(inside + self.pad_x() * 2));
         let mut out = Vec::with_capacity(rows.len() + self.pad_y() * 2);
         out.extend(std::iter::repeat_n(blank.clone(), self.pad_y()));
         for row in rows {
-            // Measured in printed cells, not bytes: a coloured row is mostly escape sequences, and
-            // padding by byte length is how a box comes out ragged.
             let fill = inside.saturating_sub(printed(&row));
-            out.push(format!("{side}{row}{}{side}", " ".repeat(fill)));
+            let tail = paint_bg(&" ".repeat(fill));
+            out.push(format!("{side}{row}{tail}{side}"));
         }
         out.extend(std::iter::repeat_n(blank, self.pad_y()));
         out
@@ -320,9 +358,14 @@ impl Chrome {
             right_tee,
         ] = glyphs;
         let depth = theme::depth();
-        let paint = |s: &str| self.border_style.paint(s, depth);
+        let mut bstyle = self.border_style;
+        if bstyle.bg.is_none() {
+            bstyle.bg = self.bg;
+        }
+        let paint = |s: &str| bstyle.paint(s, depth);
 
         let rule = horizontal.repeat(width);
+        let attach_bottom = self.attach && crate::prompt::parts::pinned_bounds().0 > 2;
         let mut out = Vec::with_capacity(rows.len() + 2);
         out.push(paint(&format!("{top_left}{rule}{top_right}")));
         for (at, row) in rows.iter().enumerate() {
@@ -331,18 +374,25 @@ impl Chrome {
                 false => out.push(format!("{}{row}{}", paint(vertical), paint(vertical))),
             }
         }
-        out.push(paint(&format!("{bottom_left}{rule}{bottom_right}")));
+        if !attach_bottom {
+            out.push(paint(&format!("{bottom_left}{rule}{bottom_right}")));
+        }
         out
     }
 
     /// Move the whole frame right, if it was asked to sit somewhere other than the left edge.
     fn indent(&self, rows: Vec<String>) -> Vec<String> {
-        if self.align_x == Place::Start {
-            return rows;
-        }
         let widest = rows.iter().map(|r| printed(r)).max().unwrap_or(0);
-        let slack = width::terminal_cols().saturating_sub(widest);
-        let lead = " ".repeat(self.align_x.offset(slack));
+        let offset = if let Some(x) = self.anchor_x {
+            let slack = width::terminal_cols().saturating_sub(widest + 1);
+            x.min(slack)
+        } else if self.align_x != Place::Start {
+            let slack = width::terminal_cols().saturating_sub(widest);
+            self.align_x.offset(slack)
+        } else {
+            return rows;
+        };
+        let lead = " ".repeat(offset);
         rows.into_iter().map(|row| format!("{lead}{row}")).collect()
     }
 

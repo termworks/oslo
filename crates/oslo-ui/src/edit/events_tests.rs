@@ -163,6 +163,7 @@ fn emits_edge_triggered_semantic_cmd_and_env_events() {
         cursor_row: 0,
         cursor_col: 11,
         rows: 1,
+        ..Default::default()
     };
     let mut assist = MockSemanticAssist {
         analysis: Some(LineAnalysis {

@@ -30,6 +30,7 @@ fn emits_exact_cur_anchor_and_suppresses_unchanged_frames() {
         rows: 2,
         cursor_row: 1,
         cursor_col: 12,
+        ..Default::default()
     };
     let first = emitter.sync_with_resolved(
         &caps,
@@ -67,6 +68,7 @@ fn emits_exact_cur_anchor_and_suppresses_unchanged_frames() {
         rows: 3,
         cursor_row: 2,
         cursor_col: 4,
+        ..Default::default()
     };
     let second = emitter.sync_with_resolved(
         &caps,
@@ -130,6 +132,7 @@ fn emits_attached_pills_and_overlay_right_prompt() {
         rows: 1,
         cursor_row: 0,
         cursor_col: 10,
+        ..Default::default()
     };
     let seq = emitter.sync_with_resolved(
         &caps,
@@ -169,6 +172,7 @@ fn uikit_focus_transition_updates_prompt_states() {
         rows: 1,
         cursor_row: 0,
         cursor_col: 8,
+        ..Default::default()
     };
     let f1 = emitter.sync_with_resolved(
         &caps,
@@ -181,9 +185,9 @@ fn uikit_focus_transition_updates_prompt_states() {
         Some(&left),
         Some(&right),
     );
-    assert!(
-        f1.contains("\x1b]44600;set;id=oslo.prompt;role=prompt;layer=oslo.prompt;z=-18;state=focused\x1b\\")
-    );
+    assert!(f1.contains(
+        "\x1b]44600;set;id=oslo.prompt;role=prompt;layer=oslo.prompt;z=-18;state=focused\x1b\\"
+    ));
     assert!(f1.contains(
         "\x1b]44600;set;id=oslo.prompt.left;role=prompt_left;layer=oslo.prompt.left;z=-14;state=focused\x1b\\"
     ));

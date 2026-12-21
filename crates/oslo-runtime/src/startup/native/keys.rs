@@ -5,6 +5,31 @@
 
 use oslo_ui::term::Key;
 
+pub(super) fn prompt_click_table(
+    event: &oslo_ui::edit::session::PromptClickEvent,
+    line: &str,
+    byte_cursor: usize,
+) -> oslo_base::value::Value {
+    use oslo_base::value::{Table, Value};
+    let mut t = Table::new();
+    t.set_str("region", Value::str(&event.region));
+    t.set_str("value", Value::str(&event.value));
+    t.set_str("slot", Value::str(&event.slot));
+    t.set_str("button", Value::str(event.button));
+    t.set_str("row", Value::int(event.row as i64));
+    t.set_str("col", Value::int(event.col as i64));
+    t.set_str("region_col", Value::int(event.region_col as i64));
+    t.set_str("region_width", Value::int(event.region_width as i64));
+    t.set_str("shift", Value::Bool(event.shift));
+    t.set_str("alt", Value::Bool(event.alt));
+    t.set_str("ctrl", Value::Bool(event.ctrl));
+    t.set_str("text", Value::str(line));
+    t.set_str("cursor", Value::int(byte_cursor as i64));
+    let lang = oslo_ui::row::language().unwrap_or_else(|| "sh".to_string());
+    t.set_str("language", Value::str(lang));
+    Value::Table(std::rc::Rc::new(std::cell::RefCell::new(t)))
+}
+
 /// oslo's name for a key, in the spelling `oslo.keys` uses.
 ///
 /// `None` for anything a config could not name — an ordinary character, above all, since asking
@@ -21,6 +46,7 @@ pub(super) fn key_name(key: Key) -> Option<String> {
         // modifiers neither of these is ever produced and a binding on it simply never fires.
         Key::CtrlTab => "ctrl-tab".to_string(),
         Key::Submit => "ctrl-enter".to_string(),
+        Key::Newline => "shift-enter".to_string(),
         Key::Ctrl(c) => format!("ctrl-{c}"),
         Key::Alt(c) if !c.is_control() => format!("alt-{c}"),
         Key::ToggleScope => "tab".to_string(),
@@ -79,6 +105,7 @@ pub(super) fn hook_key_name(key: Key) -> (String, Option<char>) {
         Key::BackTab => ("shift-tab".to_string(), None),
         Key::CtrlTab => ("ctrl-tab".to_string(), None),
         Key::Submit => ("ctrl-enter".to_string(), None),
+        Key::Newline => ("shift-enter".to_string(), None),
         Key::Clear => ("ctrl-u".to_string(), None),
         Key::Up => ("up".to_string(), None),
         Key::Down => ("down".to_string(), None),

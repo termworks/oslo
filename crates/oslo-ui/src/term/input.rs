@@ -30,11 +30,9 @@ pub enum Key {
     ToggleScope,
     BackTab,
     /// Ctrl+Enter: send the block, whatever plain Enter is set to do.
-    ///
-    /// Only a terminal that reports modifiers produces this — in the legacy encoding Ctrl-M *is*
-    /// Enter, the same byte. Alt+Enter decodes to it as well, so a terminal without the kitty
-    /// keyboard protocol still has one way to send.
     Submit,
+    /// Shift+Enter: insert a literal newline into the current editing buffer.
+    Newline,
     /// Ctrl+Tab: switch language. Reported only under the kitty keyboard protocol, for the same
     /// reason — plain Tab and Ctrl+Tab are both `0x09` otherwise.
     CtrlTab,
