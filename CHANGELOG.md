@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.10.25] - 2026-12-21
+
+### <!-- 0 -->⛰️  Features
+
+- Use 2-row block lead in hexe
+
 ## [0.10.24] - 2026-12-21
 
 ### <!-- 0 -->⛰️  Features
