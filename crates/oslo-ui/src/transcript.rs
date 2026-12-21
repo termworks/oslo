@@ -130,7 +130,7 @@ fn usable(code: u32) -> bool {
             | 1337
             | 44000
             | 44001
-            | 44100..=44103
+            | 44100..=44104
             | 44200..=44205
             | 44300
             | 44400
@@ -226,9 +226,13 @@ pub fn lead() -> usize {
     if crate::settings::current().transcript.rule.is_empty() {
         return 0;
     }
-    match blank_now() {
-        true => 0,
-        false => 1,
+    if blank_now() {
+        return 0;
+    }
+    if std::env::var_os("HEXE_PANE_UUID").is_some() || std::env::var_os("HEXE_INSTANCE").is_some() {
+        2
+    } else {
+        1
     }
 }
 
