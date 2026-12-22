@@ -145,13 +145,16 @@ pub fn mark(begin: bool) -> String {
     if !crate::marks::enabled() {
         return String::new();
     }
+    let code = osc();
+    if crate::term::capability::no_osc44xxx() && (44000..=44999).contains(&code) {
+        return String::new();
+    }
     let edge = match begin {
         true => "begin",
         false => "end",
     };
     format!(
-        "\x1b]{};frame;{edge};aid={}\x1b\\",
-        osc(),
+        "\x1b]{code};frame;{edge};aid={}\x1b\\",
         crate::marks::session_aid()
     )
 }

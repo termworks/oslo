@@ -15,6 +15,9 @@ const MAX_TEXT: usize = 256;
 
 /// Whether this shell should emit OSC 44401 semantic edit events.
 pub fn enabled() -> bool {
+    if crate::term::capability::no_osc44xxx() {
+        return false;
+    }
     if let Ok(val) = std::env::var("OSLO_SPARK") {
         return !matches!(val.as_str(), "" | "0" | "false" | "off" | "no");
     }

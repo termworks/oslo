@@ -206,6 +206,9 @@ pub fn clear_slots() {
 }
 
 fn resolve_left(caps: &Capabilities) -> Option<(PromptLayerChrome, Vec<PromptPillChrome>)> {
+    if capability::no_osc44xxx() {
+        return None;
+    }
     if crate::prompt::parts::frame_margins() {
         // Under hexe in `modern` mode, hexe stages the unified `hexe.prompt.*` glass popover.
         return None;
@@ -239,6 +242,9 @@ fn resolve_left(caps: &Capabilities) -> Option<(PromptLayerChrome, Vec<PromptPil
 fn resolve_right_overlay(
     caps: &Capabilities,
 ) -> Option<(PromptLayerChrome, Vec<PromptPillChrome>)> {
+    if capability::no_osc44xxx() {
+        return None;
+    }
     if crate::prompt::parts::style() == crate::prompt::parts::PromptStyle::Modern {
         return None;
     }
@@ -304,7 +310,9 @@ impl PromptLayerEmitter {
     ) -> String {
         let caps = capability::snapshot();
         let slot_gen = SLOT_GEN.load(Ordering::Acquire);
-        let caps_key = u8::from(caps.ext_layers_44200) | (u8::from(caps.ext_uikit_44600) << 1);
+        let caps_key = u8::from(caps.ext_layers_44200)
+            | (u8::from(caps.ext_uikit_44600) << 1)
+            | (u8::from(capability::no_osc44xxx()) << 2);
         if self.cached_slot_gen != slot_gen || self.cached_caps_key != caps_key {
             self.cached_left = resolve_left(caps);
             self.cached_right = resolve_right_overlay(caps);
