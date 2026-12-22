@@ -2,6 +2,26 @@
 
 use std::sync::atomic::{AtomicPtr, Ordering};
 
+/// Return true when a `NO_OSC44XXX` value disables OSC 44xxx support.
+pub fn no_osc44xxx_value(val: Option<&str>) -> bool {
+    let Some(raw) = val else {
+        return false;
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    !(trimmed == "0"
+        || trimmed.eq_ignore_ascii_case("false")
+        || trimmed.eq_ignore_ascii_case("no")
+        || trimmed.eq_ignore_ascii_case("off"))
+}
+
+/// Return true when `NO_OSC44XXX` is active in the current process environment.
+pub fn no_osc44xxx() -> bool {
+    no_osc44xxx_value(std::env::var("NO_OSC44XXX").ok().as_deref())
+}
+
 /// The semantic protocol used for command lifecycle events.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SemanticProtocol {
@@ -235,11 +255,13 @@ impl Capabilities {
             self.origins.osc99_notifications = Origin::Verified;
         }
         self.osc99_unfocused |= verified.osc99_unfocused;
-        self.ext_layers_44200 |= verified.ext_layers_44200;
-        self.ext_layer_cur_anchor |= verified.ext_layer_cur_anchor;
-        self.ext_canvas_44300 |= verified.ext_canvas_44300;
-        self.ext_layer_shaders_44205 |= verified.ext_layer_shaders_44205;
-        self.ext_uikit_44600 |= verified.ext_uikit_44600;
+        if !no_osc44xxx() {
+            self.ext_layers_44200 |= verified.ext_layers_44200;
+            self.ext_layer_cur_anchor |= verified.ext_layer_cur_anchor;
+            self.ext_canvas_44300 |= verified.ext_canvas_44300;
+            self.ext_layer_shaders_44205 |= verified.ext_layer_shaders_44205;
+            self.ext_uikit_44600 |= verified.ext_uikit_44600;
+        }
         self
     }
 
@@ -292,7 +314,7 @@ impl Capabilities {
 
     /// Build a `TERM_EXT_OSC` string from verified layer capabilities for child tools.
     pub fn ext_osc_env_value(self) -> Option<String> {
-        if !self.ext_layers_44200 {
+        if no_osc44xxx() || !self.ext_layers_44200 {
             return None;
         }
         let mut out = String::from("44000:1,44102:1,44200:1,44201:1,44202:1,44203:1");
@@ -310,7 +332,7 @@ impl Capabilities {
 
     /// Upgrade an existing `TERM_EXT_OSC` value with verified `442xx`/`443xx` entries when absent.
     pub fn merged_ext_osc_env(self, existing: Option<&str>) -> Option<String> {
-        if !self.ext_layers_44200 {
+        if no_osc44xxx() || !self.ext_layers_44200 {
             return None;
         }
         let Some(raw) = existing.map(str::trim).filter(|s| !s.is_empty()) else {
@@ -458,8 +480,13 @@ pub fn forget() {
 /// Detect host-contract features without installing the session snapshot.
 pub fn detect_host() -> Capabilities {
     let click_env = std::env::var("OSLO_CLICK_EVENTS").ok();
+    let ext_osc_env = if no_osc44xxx() {
+        None
+    } else {
+        std::env::var("TERM_EXT_OSC").ok()
+    };
     let mut caps = Capabilities::from_environment(std::env::var("TERM_PROGRAM").ok().as_deref())
-        .with_ext_osc(std::env::var("TERM_EXT_OSC").ok().as_deref())
+        .with_ext_osc(ext_osc_env.as_deref())
         .with_explicit_opt_ins(
             std::env::var("OSLO_SYNC_OUTPUT").ok().as_deref(),
             click_env.as_deref(),
@@ -518,7 +545,12 @@ pub fn sync_ext_osc_from_env() -> bool {
     updated.ext_canvas_44300 = false;
     updated.ext_layer_shaders_44205 = false;
     updated.ext_uikit_44600 = false;
-    let updated = updated.with_ext_osc(std::env::var("TERM_EXT_OSC").ok().as_deref());
+    let ext_osc_env = if no_osc44xxx() {
+        None
+    } else {
+        std::env::var("TERM_EXT_OSC").ok()
+    };
+    let updated = updated.with_ext_osc(ext_osc_env.as_deref());
     if updated == current {
         return false;
     }

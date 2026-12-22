@@ -47,13 +47,19 @@ pub fn on(fd: i32, query_background: bool) -> Result {
 }
 
 fn request(id: &str, query_background: bool) -> Vec<u8> {
+    request_with_ext_osc(id, query_background, !super::capability::no_osc44xxx())
+}
+
+fn request_with_ext_osc(id: &str, query_background: bool, allow_ext_osc: bool) -> Vec<u8> {
     let mut out = Vec::new();
     if query_background {
         out.extend_from_slice(b"\x1b]11;?\x1b\\");
     }
     out.extend_from_slice(b"\x1b[?u\x1b[?2026$p");
     out.extend_from_slice(format!("\x1b]99;i={id}:p=?;\x1b\\").as_bytes());
-    out.extend_from_slice(b"\x1b]44000;ask\x1b\\\x1b]44200;ask\x1b\\\x1b]44600;ask\x1b\\");
+    if allow_ext_osc {
+        out.extend_from_slice(b"\x1b]44000;ask\x1b\\\x1b]44200;ask\x1b\\\x1b]44600;ask\x1b\\");
+    }
     out.extend_from_slice(b"\x1b[c");
     out
 }
@@ -139,9 +145,10 @@ fn select(replies: &[Vec<u8>], id: &str) -> (Option<Background>, Verified) {
         } else if let Some(unfocused) = osc99_support(reply, id) {
             verified.osc99_notifications = true;
             verified.osc99_unfocused = unfocused;
-        } else if parse_osc44000(reply, &mut verified)
-            || parse_osc44200(reply, &mut verified)
-            || parse_osc44600(reply, &mut verified)
+        } else if !super::capability::no_osc44xxx()
+            && (parse_osc44000(reply, &mut verified)
+                || parse_osc44200(reply, &mut verified)
+                || parse_osc44600(reply, &mut verified))
         {
         }
     }
@@ -435,5 +442,14 @@ mod tests {
             classify(b"\x1b]44200;have;1,cur\x1b\\", "id"),
             ReplyMatch::Complete
         );
+    }
+
+    #[test]
+    fn request_omits_osc44xxx_probes_when_disabled() {
+        let with_ext = request_with_ext_osc("oslo-test", false, true);
+        let without_ext = request_with_ext_osc("oslo-test", false, false);
+        assert!(with_ext.windows(6).any(|w| w == b"\x1b]4400"));
+        assert!(!without_ext.windows(4).any(|w| w == b"\x1b]44"));
+        assert!(without_ext.ends_with(b"\x1b[c"));
     }
 }

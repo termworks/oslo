@@ -88,7 +88,7 @@ fn apply(env: &mut Environment, contents: &str) -> (bool, bool) {
             {
                 env.unset_var(key);
                 changed = true;
-                if key == "TERM_EXT_OSC" {
+                if key == "TERM_EXT_OSC" || key == "NO_OSC44XXX" {
                     ext_osc_changed = true;
                 }
             }
@@ -102,7 +102,7 @@ fn apply(env: &mut Environment, contents: &str) -> (bool, bool) {
             if !same {
                 env.set_var(key, val, true);
                 changed = true;
-                if key == "TERM_EXT_OSC" {
+                if key == "TERM_EXT_OSC" || key == "NO_OSC44XXX" {
                     ext_osc_changed = true;
                 }
             }

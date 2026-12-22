@@ -162,3 +162,19 @@ fn merged_ext_osc_env_upgrades_missing_44200_and_preserves_existing_tokens() {
         .unwrap();
     assert!(upgraded.contains("44600:1"));
 }
+
+#[test]
+fn no_osc44xxx_value_parses_truthy_and_falsy_settings() {
+    assert!(!no_osc44xxx_value(None));
+    assert!(!no_osc44xxx_value(Some("")));
+    assert!(!no_osc44xxx_value(Some("   ")));
+    assert!(!no_osc44xxx_value(Some("0")));
+    assert!(!no_osc44xxx_value(Some("false")));
+    assert!(!no_osc44xxx_value(Some("FALSE")));
+    assert!(!no_osc44xxx_value(Some("no")));
+    assert!(!no_osc44xxx_value(Some("off")));
+    assert!(no_osc44xxx_value(Some("1")));
+    assert!(no_osc44xxx_value(Some("true")));
+    assert!(no_osc44xxx_value(Some("yes")));
+    assert!(no_osc44xxx_value(Some(" 1 ")));
+}
