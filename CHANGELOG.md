@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.10.26] - 2026-12-22
+
+### <!-- 1 -->🐛 Bug Fixes
+
+- Keep top cap row after clear
+
 ## [0.10.25] - 2026-12-21
 
 ### <!-- 0 -->⛰️  Features
