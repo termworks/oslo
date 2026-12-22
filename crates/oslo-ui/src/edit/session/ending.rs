@@ -185,7 +185,18 @@ pub(super) fn leave(
         crate::prompt::parts::effective_position(),
         crate::prompt::parts::PromptPosition::Bottom
     );
-    let gap = crate::prompt::parts::block_gap();
+    let in_hexe =
+        std::env::var_os("HEXE_PANE_UUID").is_some() || std::env::var_os("HEXE_INSTANCE").is_some();
+    let gap = {
+        let g = crate::prompt::parts::block_gap();
+        if g > 0 {
+            g
+        } else if in_hexe {
+            2
+        } else {
+            0
+        }
+    };
     let jump_to_output = is_bottom
         && !erase
         && !(line.is_empty() && matches!(step, Step::Interrupted))
@@ -205,8 +216,10 @@ pub(super) fn leave(
     } else if jump_to_output {
         let pin = at.pinned_top.unwrap();
         let out_r = at.output_row.unwrap();
-        let target_r = if gap > 0 && out_r > 1 {
+        let target_r = if out_r > 1 {
             out_r + gap
+        } else if in_hexe {
+            2
         } else {
             out_r
         };

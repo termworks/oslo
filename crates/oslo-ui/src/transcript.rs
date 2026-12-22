@@ -226,14 +226,12 @@ pub fn lead() -> usize {
     if crate::settings::current().transcript.rule.is_empty() {
         return 0;
     }
+    let in_hexe =
+        std::env::var_os("HEXE_PANE_UUID").is_some() || std::env::var_os("HEXE_INSTANCE").is_some();
     if blank_now() {
-        return 0;
+        return usize::from(in_hexe);
     }
-    if std::env::var_os("HEXE_PANE_UUID").is_some() || std::env::var_os("HEXE_INSTANCE").is_some() {
-        2
-    } else {
-        1
-    }
+    if in_hexe { 2 } else { 1 }
 }
 
 /// Whether the screen is blank, *without* consuming the answer.
